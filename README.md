@@ -3,11 +3,14 @@
 Tracing for Go services: the `logdrop` package starts OpenTelemetry Go with LogDrop's pipeline, whose privacy layer
 behaves exactly like the LogDrop Java, Node.js, Python and .NET agents (the shared cases in `conformance/privacy` come
 from the Java agent, the reference). A Go binary cannot load an agent at run time, so the service adds a few lines:
-`logdrop.Start` and one line per traced library. Customer guide: [docs/quickstart.md](docs/quickstart.md).
+`logdrop.Start` and one line per traced library. Backend logs are off by default: with `LOGDROP_LOGS_ENABLED=true` and
+one `slog.SetDefault(slog.New(logdrop.SlogHandler(slog.Default().Handler())))` line, `log/slog` WARN and higher records
+go to LogDrop's `/v1/logs`, masked (rules and cases in `conformance/logs`, shared with the other agents). Customer
+guide: [docs/quickstart.md](docs/quickstart.md).
 
 | Path | What it is |
 |---|---|
-| `logdrop` | `Start`, `Flush`, `ExportStatus`, `UpdateIngestCredential`, custom spans, `net/http` server and client |
+| `logdrop` | `Start`, `Flush`, `ExportStatus`, `UpdateIngestCredential`, custom spans, `net/http` server and client, `SlogHandler` (logs) |
 | `logdropsql` | `database/sql` (`logdropsql.Open` instead of `sql.Open`) |
 | `logdropredis` | go-redis v9 (separate module) |
 | `logdropkafka` | segmentio/kafka-go producer and consumer spans (separate module) |
@@ -16,7 +19,7 @@ from the Java agent, the reference). A Go binary cannot load an agent at run tim
 | `integration` | Every documented integration against real servers (`scripts/integration.sh`); never released |
 | `demo` | A `net/http` demo, the Go counterpart of the other agents' demos |
 | `proof` | A disposable kind cluster with the chart's trace injector (settings only for Go), the demo and Redis |
-| `conformance` | The privacy cases shared with the other agents |
+| `conformance` | The privacy cases (`privacy`) and backend log cases (`logs`, `python3 -I conformance/logs/reference.py`) shared with the other agents |
 
 Gin, Echo, gorilla/mux, gRPC and pgx use their own OpenTelemetry instrumentation packages (see the quickstart); the
 LogDrop pipeline filters what they record the same way.

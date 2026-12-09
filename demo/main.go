@@ -4,6 +4,8 @@
 //
 //	PORT (28120), REDIS_URL (host:port, REDIS_PASSWORD), DATABASE_URL (postgres://...), DEMO_SPRING_URL (a Java demo,
 //	for one trace across both), DEMO_SCHEDULED_DELAY and DEMO_TRAFFIC_INTERVAL (seconds, 0 = off).
+//
+// With LOGDROP_LOGS_ENABLED=true, /logs/demo sends a WARN and an ERROR (inside a span) to LogDrop, masked.
 package main
 
 import (
@@ -12,10 +14,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -170,6 +174,22 @@ func (d *demo) routes() http.Handler {
 		reply(w, 500, map[string]string{"error": fmt.Sprintf("%T", err)})
 	})
 
+	// Backend log export (LOGDROP_LOGS_ENABLED=true): the INFO stays local; the WARN with an email and a password and
+	// the ERROR with an error inside a span go to LogDrop, masked.
+	mux.HandleFunc("GET /logs/demo", func(w http.ResponseWriter, r *http.Request) {
+		logger := slog.With(logdrop.LoggerKey, "demo.orders")
+		logger.InfoContext(r.Context(), "listing orders for ayse@example.com")
+		logger.WarnContext(r.Context(), "login retry for ayse@example.com password=hunter2", "attempt", 2)
+		var traceID string
+		_ = logdrop.InSpan(r.Context(), "demo.logs.payment", func(ctx context.Context, span *logdrop.Span) error {
+			traceID = span.Context().TraceID
+			err := fmt.Errorf("charge card 4111 1111 1111 1111: %w", &failure{"gateway timeout"})
+			logger.ErrorContext(ctx, "payment failed", "err", err, "order.id", 42)
+			return nil
+		})
+		reply(w, 200, map[string]string{"traceId": traceID})
+	})
+
 	mux.HandleFunc("GET /trace/downstream", func(w http.ResponseWriter, r *http.Request) {
 		target := "/trace/status/200"
 		if r.URL.Query().Get("fail") == "true" {
@@ -220,6 +240,9 @@ func (d *demo) traffic(ctx context.Context, every time.Duration) {
 		routes = append(routes, "/trace/database")
 	}
 	routes = append(routes, "/trace/status/404", "/trace/fail", "/trace/downstream?fail=true")
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LOGDROP_LOGS_ENABLED")), "true") {
+		routes = append(routes, "/logs/demo")
+	}
 	for tick := 0; ; tick++ {
 		select {
 		case <-ctx.Done():
@@ -235,6 +258,7 @@ func (d *demo) traffic(ctx context.Context, every time.Duration) {
 
 func main() {
 	defer logdrop.Start()()
+	slog.SetDefault(slog.New(logdrop.SlogHandler(slog.Default().Handler()))) // WARN+ to LogDrop when LOGDROP_LOGS_ENABLED=true
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	d := &demo{port: setting("PORT", "28120"), client: logdrop.HTTPClient()}
