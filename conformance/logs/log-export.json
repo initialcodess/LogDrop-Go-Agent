@@ -1,0 +1,138 @@
+{
+  "description": "LogDrop backend log export rules every agent follows (contract §1). Reference: reference.py.",
+  "switch": {
+    "env": "LOGDROP_LOGS_ENABLED",
+    "default": false,
+    "on": [
+      "true"
+    ],
+    "note": "Only the exact value true (case-insensitive, trimmed) turns log export on; anything else, or unset, leaves it off. Off means no log pipeline is built: no exporter, no thread, no request."
+  },
+  "endpoint": {
+    "path": "/v1/logs",
+    "sameHostAndHeaderAsTraces": true,
+    "protocol": "OTLP/HTTP protobuf, gzip"
+  },
+  "minSeverityNumber": 13,
+  "severityMapping": {
+    "TRACE": 1,
+    "DEBUG": 5,
+    "INFO": 9,
+    "WARN": 13,
+    "ERROR": 17,
+    "FATAL": 21,
+    "note": "Python CRITICAL, .NET Critical, PHP critical/alert/emergency = 21; PHP notice = 10 (dropped)"
+  },
+  "limits": {
+    "bodyBytes": 8192,
+    "stacktraceBytes": 16384,
+    "exceptionMessageBytes": 1024,
+    "attributeValueBytes": 1024,
+    "attributesPerRecord": 32,
+    "recordsPerSecondPerProcess": 200,
+    "truncationSuffix": "…(truncated)",
+    "truncation": "UTF-8 bytes; when over the limit keep the longest prefix of whole characters that fits in limit minus the suffix's 14 bytes, then append the suffix (result never exceeds the limit)",
+    "attributes": "Agent-set attributes first (exception.type, exception.message, exception.stacktrace, logdrop.dropped_records), then the record's own attributes in their order until 32; the rest are dropped and counted in the OTLP dropped_attributes_count",
+    "rate": "Fixed one-second windows per process; the first 200 records of a window that pass the level filter are kept, the rest dropped. Dropped records are counted; the next exported record carries the count since the previous exported record as int attribute logdrop.dropped_records (absent when 0). The agent also keeps a total dropped counter in its own diagnostics/status where it has one."
+  },
+  "resource": {
+    "service.name": "as for traces",
+    "service.version": "service.version, else deployment.release, else app.kubernetes.io/version (resource attributes / OTEL_RESOURCE_ATTRIBUTES / pod label env the agent already reads); omitted when none",
+    "deployment.environment": "as for traces"
+  },
+  "record": {
+    "body": "string, masked, truncated",
+    "severity_number": "mapped",
+    "severity_text": "WARN/ERROR/FATAL as the logger names it",
+    "trace_id/span_id": "from the active span context, only when valid",
+    "scope.name": "logger name (not masked)",
+    "exception.*": "OTel semconv; type unmasked, message + stacktrace masked and truncated"
+  },
+  "responses": {
+    "429": "stop sending logs for Retry-After seconds (delta-seconds or HTTP date; 60 s when missing or unparsable, at most 3600 s); records meanwhile are dropped, not queued",
+    "403 + X-LogDrop-Reason: logs-disabled": "stop sending logs for 10 minutes (drop meanwhile); traces are not affected",
+    "other 403/401": "same handling as the agent's trace exporter (credentials)",
+    "5xx/network": "the agent's normal OTLP retry; never more than the in-memory batch queue; never written to disk"
+  },
+  "truncation": [
+    {
+      "name": "short body kept",
+      "input": "hello",
+      "maxBytes": 8192,
+      "expectedBytes": 5,
+      "truncated": false
+    },
+    {
+      "name": "body exactly at limit kept",
+      "repeat": "a",
+      "times": 8192,
+      "maxBytes": 8192,
+      "expectedBytes": 8192,
+      "truncated": false
+    },
+    {
+      "name": "body over limit",
+      "repeat": "a",
+      "times": 9000,
+      "maxBytes": 8192,
+      "expectedBytes": 8192,
+      "truncated": true
+    },
+    {
+      "name": "multibyte cut on char boundary",
+      "repeat": "ğ",
+      "times": 5000,
+      "maxBytes": 8192,
+      "expectedBytes": 8192,
+      "truncated": true
+    },
+    {
+      "name": "4-byte chars cut on char boundary",
+      "repeat": "😀",
+      "times": 3000,
+      "maxBytes": 8192,
+      "expectedBytes": 8190,
+      "truncated": true
+    },
+    {
+      "name": "stacktrace over limit",
+      "repeat": "at x.Y.z(Y.java:1)\n",
+      "times": 2000,
+      "maxBytes": 16384,
+      "expectedBytes": 16384,
+      "truncated": true
+    }
+  ],
+  "severity": [
+    {
+      "name": "info dropped",
+      "severityNumber": 9,
+      "exported": false
+    },
+    {
+      "name": "info4 dropped",
+      "severityNumber": 12,
+      "exported": false
+    },
+    {
+      "name": "warn kept",
+      "severityNumber": 13,
+      "exported": true
+    },
+    {
+      "name": "error kept",
+      "severityNumber": 17,
+      "exported": true
+    },
+    {
+      "name": "fatal kept",
+      "severityNumber": 21,
+      "exported": true
+    },
+    {
+      "name": "unspecified dropped",
+      "severityNumber": 0,
+      "exported": false
+    }
+  ]
+}
