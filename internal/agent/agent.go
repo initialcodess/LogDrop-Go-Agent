@@ -22,17 +22,26 @@ type Agent struct {
 	queue     *export.Queue
 	exporter  *export.Exporter
 	keys      *export.KeySource
+	// Logs is nil unless LOGDROP_LOGS_ENABLED=true.
+	Logs *export.LogPipeline
 }
 
 // Status holds the export counters.
 type Status struct {
 	Exported, Failed, Rejected, Pending, Refused, Active, Abandoned int64
 	Closed                                                          bool
+	LogsEnabled                                                     bool
+	LogsExported, LogsDropped, LogsFailed, LogsPending              int64
 }
 
 // New builds the pipeline from settings, or returns the reason it stays off. transport replaces the HTTP sender in
 // tests.
 func New(settings *Settings, diagnostics *diag.Diagnostics, transport export.Transport) (*Agent, error) {
+	return NewWithLogs(settings, diagnostics, transport, nil)
+}
+
+// NewWithLogs is New with logTransport replacing the log export's HTTP sender in tests.
+func NewWithLogs(settings *Settings, diagnostics *diag.Diagnostics, transport, logTransport export.Transport) (*Agent, error) {
 	diagnostics.SetDebug(settings.Debug)
 	var keys *export.KeySource
 	if settings.KeyFile != "" {
@@ -63,7 +72,30 @@ func New(settings *Settings, diagnostics *diag.Diagnostics, transport export.Tra
 		// LogDrop's identity is the exporter's own resource; the SDK's detectors and OTEL_RESOURCE_ATTRIBUTES are left out.
 		sdktrace.WithResource(resource.Empty()),
 	)
-	return &Agent{Settings: settings, Provider: provider, admission: admission, queue: queue, exporter: exporter, keys: keys}, nil
+	a := &Agent{Settings: settings, Provider: provider, admission: admission, queue: queue, exporter: exporter, keys: keys}
+	if settings.LogsEnabled {
+		// Same host, ingest key and resource as traces (service.version is LOGDROP_RELEASE; the agent reads no other
+		// resource attributes); its own connection pool and retry schedule.
+		if logTransport == nil {
+			sender, err := export.NewHTTPSender(settings.LogsEndpoint, settings.Compression, timeout, settings.CAFile,
+				Distribution+"/"+Version)
+			if err != nil {
+				return nil, fmt.Errorf("transport: %w", err)
+			}
+			logTransport = sender
+		}
+		a.Logs = export.NewLogPipeline(logTransport, keys, diagnostics, settings.Compression, timeout,
+			time.Duration(settings.ScheduleDelayMillis)*time.Millisecond, resourceAttributes,
+			export.LogPipelineOptions{})
+	}
+	return a, nil
+}
+
+// ShutdownLogs sends the queued log records, for at most budget, and stops log export.
+func (a *Agent) ShutdownLogs(budget time.Duration) {
+	if a.Logs != nil {
+		a.Logs.Shutdown(budget)
+	}
 }
 
 // Flush sends the spans that ended before the call; true when all of them were accepted in time.
@@ -79,7 +111,7 @@ func (a *Agent) Flush(timeout time.Duration) bool {
 
 // Status returns the export counters.
 func (a *Agent) Status() Status {
-	return Status{
+	s := Status{
 		Exported:  a.exporter.Exported(),
 		Failed:    a.exporter.Failed(),
 		Rejected:  a.exporter.Rejected(),
@@ -89,6 +121,11 @@ func (a *Agent) Status() Status {
 		Abandoned: a.admission.Abandoned(),
 		Closed:    a.queue.IsShutdown(),
 	}
+	if a.Logs != nil {
+		s.LogsEnabled = true
+		s.LogsExported, s.LogsDropped, s.LogsFailed, s.LogsPending = a.Logs.Exported(), a.Logs.Dropped(), a.Logs.Failed(), a.Logs.Pending()
+	}
+	return s
 }
 
 // Update codes, the same as the other agents.

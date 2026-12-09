@@ -23,6 +23,9 @@ type Attempt struct {
 	NoResponse bool
 	AfterWrite bool
 	Code       string
+	// RetryAfter and Reason are the answer's Retry-After and X-LogDrop-Reason headers (read by the log exporter).
+	RetryAfter string
+	Reason     string
 }
 
 // Answered reports a status line.
@@ -103,7 +106,8 @@ func (s *HTTPSender) Send(body []byte, key string) Attempt {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 	_ = response.Body.Close()
-	return Attempt{Status: response.StatusCode}
+	return Attempt{Status: response.StatusCode, RetryAfter: response.Header.Get("Retry-After"),
+		Reason: response.Header.Get("X-LogDrop-Reason")}
 }
 
 func classify(err error, written bool) Attempt {
