@@ -19,7 +19,7 @@ import (
 const (
 	LogQueueSize        = 2048
 	LogScheduleDelay    = 5 * time.Second
-	LogRequestBytes     = 100_000
+	LogRequestBytes     = 1_000_000
 	LogRequestsPerRound = 4
 	LogRateWindow       = time.Second
 	DefaultRetryAfter   = 60 * time.Second
@@ -31,7 +31,7 @@ const (
 // LogPipeline sends WARN+ backend log records to <endpoint>/v1/logs, in memory only: a rate limit of 200 records per
 // one-second window checked before a record is built, a queue of at most 2,048 records (overflow dropped), one worker
 // goroutine that sends what is queued once per schedule delay (5 s; sooner only on Flush and shutdown) in at most 4
-// requests of at most 100 KB uncompressed (records beyond them in that round are dropped), one after another, with
+// requests of at most 1,000,000 bytes uncompressed (records beyond them in that round are dropped), one after another, with
 // the trace exporter's retry schedule, and pauses after 429
 // (Retry-After) and 403 logs-disabled during which records are dropped. Every record that is not delivered (rate
 // limit, pause, full queue, over the round's 4 requests, failed request) counts as dropped and is reported by the next record's

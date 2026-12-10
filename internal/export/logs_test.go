@@ -297,7 +297,7 @@ func TestLogSendsOncePerScheduleDelay(t *testing.T) {
 	if p.Exported() != 2000 || transport.requests() != 1 {
 		t.Fatalf("exported %d in %d requests", p.Exported(), transport.requests())
 	}
-	if LogScheduleDelay != 5*time.Second || LogQueueSize != 2048 || LogRequestBytes != 100_000 || LogRequestsPerRound != 4 {
+	if LogScheduleDelay != 5*time.Second || LogQueueSize != 2048 || LogRequestBytes != 1_000_000 || LogRequestsPerRound != 4 {
 		t.Fatal("contract values changed")
 	}
 }
@@ -315,7 +315,7 @@ func TestLogRequestsAreSplitBySize(t *testing.T) {
 		if !p.Admit() {
 			t.Fatal("not admitted")
 		}
-		raw := warn(strings.Repeat("x", 300+i%700) + " #" + strconv.Itoa(i))
+		raw := warn(strings.Repeat("x", 3000+i%7000) + " #" + strconv.Itoa(i))
 		raw.Scope = scopes[i%len(scopes)]
 		p.Add(raw)
 	}
@@ -372,7 +372,7 @@ func TestLogRoundIsCappedAtFourRequests(t *testing.T) {
 		if !p.Admit() {
 			t.Fatal("not admitted")
 		}
-		p.Add(warn(strings.Repeat("x", 1000) + " #" + strconv.Itoa(i)))
+		p.Add(warn(strings.Repeat("x", 4000) + " #" + strconv.Itoa(i)))
 	}
 	if !p.Flush(10 * time.Second) {
 		t.Fatal("flush")
