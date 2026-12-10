@@ -159,7 +159,7 @@ the server logs them without the request's context.
   attributes per record, 200 records per second per process (the next record sent carries `logdrop.dropped_records`).
   The limit is checked first, so a record over it costs almost nothing. Records wait in memory only (at most 2,048)
   and are never written to disk; logging never waits for LogDrop. They are sent every 5 seconds (and when the service
-  stops), in requests of at most 100 KB before compression.
+  stops), in at most 4 requests of at most 100 KB before compression each; records beyond those 4 are dropped.
 - When LogDrop answers `429` (storage or rate limit) the package stops sending logs for `Retry-After` (60 s by default,
   at most 1 hour); when logs are not enabled for the project (`403 logs-disabled`) it stops for 10 minutes. Records
   meanwhile are dropped. A request that fails (no answer after the usual retries, or another error status) is dropped

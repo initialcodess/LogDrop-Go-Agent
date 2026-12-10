@@ -297,7 +297,7 @@ func TestLogSendsOncePerScheduleDelay(t *testing.T) {
 	if p.Exported() != 2000 || transport.requests() != 1 {
 		t.Fatalf("exported %d in %d requests", p.Exported(), transport.requests())
 	}
-	if LogScheduleDelay != 5*time.Second || LogQueueSize != 2048 || LogRequestBytes != 100_000 {
+	if LogScheduleDelay != 5*time.Second || LogQueueSize != 2048 || LogRequestBytes != 100_000 || LogRequestsPerRound != 4 {
 		t.Fatal("contract values changed")
 	}
 }
@@ -308,7 +308,7 @@ func TestLogRequestsAreSplitBySize(t *testing.T) {
 	clock := &fakeClock{}
 	p := newTestLogs(t, transport, clock, nil)
 	scopes := []string{"orders", "payments", "a-much-longer-logger-name.for.the.scope"}
-	for i := range 1500 {
+	for i := range 400 {
 		if i%200 == 0 {
 			clock.advance(time.Second)
 		}
@@ -325,7 +325,7 @@ func TestLogRequestsAreSplitBySize(t *testing.T) {
 	transport.mu.Lock()
 	bodies := transport.bodies
 	transport.mu.Unlock()
-	if len(bodies) < 8 {
+	if len(bodies) < 2 || len(bodies) > LogRequestsPerRound {
 		t.Fatalf("%d requests", len(bodies))
 	}
 	for i, b := range bodies {
@@ -342,7 +342,7 @@ func TestLogRequestsAreSplitBySize(t *testing.T) {
 		}
 	}
 	records := transport.records(t)
-	if len(records) != 1500 || p.Exported() != 1500 || p.Dropped() != 0 {
+	if len(records) != 400 || p.Exported() != 400 || p.Dropped() != 0 {
 		t.Fatalf("%d records, exported %d", len(records), p.Exported())
 	}
 	// A request groups its records by scope; each scope keeps its order, and every record arrives once.
@@ -359,14 +359,50 @@ func TestLogRequestsAreSplitBySize(t *testing.T) {
 	}
 }
 
+// A round sends at most LogRequestsPerRound requests; the records beyond them are dropped and reported by the next
+// record sent.
+func TestLogRoundIsCappedAtFourRequests(t *testing.T) {
+	transport := &logTransport{}
+	clock := &fakeClock{}
+	p := newTestLogs(t, transport, clock, nil)
+	for i := range 2000 {
+		if i%200 == 0 {
+			clock.advance(time.Second)
+		}
+		if !p.Admit() {
+			t.Fatal("not admitted")
+		}
+		p.Add(warn(strings.Repeat("x", 1000) + " #" + strconv.Itoa(i)))
+	}
+	if !p.Flush(10 * time.Second) {
+		t.Fatal("flush")
+	}
+	sent := p.Exported()
+	if transport.requests() != LogRequestsPerRound || sent < 300 || sent >= 2000 || p.Dropped() != 2000-sent ||
+		p.Failed() != 0 || p.Pending() != 0 {
+		t.Fatalf("%d requests, exported %d dropped %d failed %d", transport.requests(), sent, p.Dropped(), p.Failed())
+	}
+	clock.advance(time.Second)
+	emit(p, "next round")
+	p.Flush(5 * time.Second)
+	records := transport.records(t)
+	if last := records[len(records)-1]; transport.requests() != LogRequestsPerRound+1 || last.Body != "next round" ||
+		last.Attributes["logdrop.dropped_records"] != 2000-sent {
+		t.Fatalf("next round: %d requests, %+v", transport.requests(), last.Attributes)
+	}
+}
+
 func TestEncodeLogRequestsKeepsAnOversizedRecordAlone(t *testing.T) {
 	big := core.LogRecord{Body: strings.Repeat("y", 3000), Scope: "s", SeverityNumber: 13}
 	small := core.LogRecord{Body: "z", Scope: "s", SeverityNumber: 13}
-	requests := EncodeLogRequests([]core.LogRecord{small, big, small}, nil, 1000)
-	if len(requests) != 3 || requests[1].Records != 1 || len(requests[1].Body) < 3000 {
+	requests, left := EncodeLogRequests([]core.LogRecord{small, big, small}, nil, 1000, 0)
+	if len(requests) != 3 || left != 0 || requests[1].Records != 1 || len(requests[1].Body) < 3000 {
 		t.Fatalf("%d requests", len(requests))
 	}
-	if one := EncodeLogRequests([]core.LogRecord{small, big, small}, nil, 1<<20); len(one) != 1 ||
+	if capped, left := EncodeLogRequests([]core.LogRecord{small, big, small}, nil, 1000, 2); len(capped) != 2 || left != 1 {
+		t.Fatalf("capped: %d requests, %d left", len(capped), left)
+	}
+	if one, _ := EncodeLogRequests([]core.LogRecord{small, big, small}, nil, 1<<20, 4); len(one) != 1 ||
 		!bytes.Equal(one[0].Body, EncodeLogs([]core.LogRecord{small, big, small}, nil)) {
 		t.Fatal("one request equals EncodeLogs")
 	}

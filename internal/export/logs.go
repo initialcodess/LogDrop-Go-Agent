@@ -17,22 +17,24 @@ import (
 
 // Log export bounds and pauses (conformance/logs/log-export.json).
 const (
-	LogQueueSize       = 2048
-	LogScheduleDelay   = 5 * time.Second
-	LogRequestBytes    = 100_000
-	LogRateWindow      = time.Second
-	DefaultRetryAfter  = 60 * time.Second
-	MaxRetryAfter      = time.Hour
-	LogsDisabledPause  = 10 * time.Minute
-	LogsDisabledReason = "logs-disabled"
+	LogQueueSize        = 2048
+	LogScheduleDelay    = 5 * time.Second
+	LogRequestBytes     = 100_000
+	LogRequestsPerRound = 4
+	LogRateWindow       = time.Second
+	DefaultRetryAfter   = 60 * time.Second
+	MaxRetryAfter       = time.Hour
+	LogsDisabledPause   = 10 * time.Minute
+	LogsDisabledReason  = "logs-disabled"
 )
 
 // LogPipeline sends WARN+ backend log records to <endpoint>/v1/logs, in memory only: a rate limit of 200 records per
 // one-second window checked before a record is built, a queue of at most 2,048 records (overflow dropped), one worker
-// goroutine that sends what is queued once per schedule delay (5 s; sooner only on Flush and shutdown) in requests of
-// at most 100 KB uncompressed, one after another, with the trace exporter's retry schedule, and pauses after 429
+// goroutine that sends what is queued once per schedule delay (5 s; sooner only on Flush and shutdown) in at most 4
+// requests of at most 100 KB uncompressed (records beyond them in that round are dropped), one after another, with
+// the trace exporter's retry schedule, and pauses after 429
 // (Retry-After) and 403 logs-disabled during which records are dropped. Every record that is not delivered (rate
-// limit, pause, full queue, failed request) counts as dropped and is reported by the next record's
+// limit, pause, full queue, over the round's 4 requests, failed request) counts as dropped and is reported by the next record's
 // logdrop.dropped_records. It never blocks the logging goroutine and never touches the trace pipeline.
 type LogPipeline struct {
 	transport   Transport
@@ -166,8 +168,8 @@ func (p *LogPipeline) Add(raw *core.RawLogRecord) {
 // Exported counts records LogDrop accepted.
 func (p *LogPipeline) Exported() int64 { return p.exported.Load() }
 
-// Dropped counts records that were not delivered: the rate limit, a pause, a full queue, a 429/403 logs-disabled
-// answer and every failed request (Failed counts those again on their own).
+// Dropped counts records that were not delivered: the rate limit, a pause, a full queue, records beyond a round's 4
+// requests, a 429/403 logs-disabled answer and every failed request (Failed counts those again on their own).
 func (p *LogPipeline) Dropped() int64 { return p.dropped.Load() }
 
 // Failed counts records whose request failed (no answer after the retries, or an error status); they are in Dropped
@@ -252,7 +254,13 @@ func (p *LogPipeline) exportSafely(batch []core.LogRecord) {
 		}
 		p.pending.Add(-int64(len(batch)))
 	}()
-	for _, request := range EncodeLogRequests(batch, p.resource, p.maxRequest) {
+	requests, left := EncodeLogRequests(batch, p.resource, p.maxRequest, LogRequestsPerRound)
+	if left > 0 {
+		// Records beyond the round's requests are dropped; the first record of the next round reports them.
+		p.drop(int64(left))
+		remaining -= int64(left)
+	}
+	for _, request := range requests {
 		n := int64(request.Records)
 		p.export(p.compress(request.Body), n)
 		remaining -= n

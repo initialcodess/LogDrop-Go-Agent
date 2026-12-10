@@ -19,36 +19,39 @@ type LogRequest struct {
 }
 
 // EncodeLogRequests splits records, in order, into OTLP requests of at most maxBytes each (uncompressed); a record
-// that is bigger than maxBytes on its own goes alone.
-func EncodeLogRequests(records []core.LogRecord, resource []core.SafeAttribute, maxBytes int) []LogRequest {
+// that is bigger than maxBytes on its own goes alone. With maxRequests > 0 it stops after that many requests and
+// returns how many records were left out (they are not encoded).
+func EncodeLogRequests(records []core.LogRecord, resource []core.SafeAttribute, maxBytes, maxRequests int) ([]LogRequest, int) {
 	res := resourceMessage(resource)
-	encoded := make([][]byte, len(records))
-	for i := range records {
-		encoded[i] = logRecordMessage(&records[i]).buf
-	}
+	encoded := make([][]byte, 0, len(records))
 	// An upper bound of the request size: every length prefix of a container counted at its widest (5 bytes).
 	base := 1 + 5 + field(len(res.buf))
 	var requests []LogRequest
 	start, size := 0, base
 	scopes := map[string]bool{}
 	for i := range records {
-		grow := field(len(encoded[i]))
+		message := logRecordMessage(&records[i]).buf
+		grow := field(len(message))
 		if name := records[i].Scope; !scopes[name] {
 			grow += 1 + 5 + field(field(len(name)))
 		}
 		if i > start && size+grow > maxBytes {
 			requests = append(requests, LogRequest{encodeLogRequest(records[start:i], encoded[start:i], res), i - start})
+			if maxRequests > 0 && len(requests) == maxRequests {
+				return requests, len(records) - i
+			}
 			start, size = i, base
 			clear(scopes)
-			grow = field(len(encoded[i])) + 1 + 5 + field(field(len(records[i].Scope)))
+			grow = field(len(message)) + 1 + 5 + field(field(len(records[i].Scope)))
 		}
+		encoded = append(encoded, message)
 		scopes[records[i].Scope] = true
 		size += grow
 	}
 	if start < len(records) {
 		requests = append(requests, LogRequest{encodeLogRequest(records[start:], encoded[start:], res), len(records) - start})
 	}
-	return requests
+	return requests, 0
 }
 
 // field is the size of a length-delimited field (tag below 16) holding n bytes.
