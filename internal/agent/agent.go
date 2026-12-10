@@ -85,7 +85,7 @@ func NewWithLogs(settings *Settings, diagnostics *diag.Diagnostics, transport, l
 			logTransport = sender
 		}
 		a.Logs = export.NewLogPipeline(logTransport, keys, diagnostics, settings.Compression, timeout,
-			time.Duration(settings.ScheduleDelayMillis)*time.Millisecond, resourceAttributes,
+			export.LogScheduleDelay, resourceAttributes,
 			export.LogPipelineOptions{})
 	}
 	return a, nil

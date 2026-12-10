@@ -5,33 +5,92 @@ import "github.com/initialcodess/LogDrop-Go-Agent/internal/core"
 // EncodeLogs returns one OTLP ExportLogsServiceRequest for records, all with the same resource, grouped by
 // instrumentation scope (the logger name) in first-seen order; field numbers of opentelemetry-proto's logs.proto.
 func EncodeLogs(records []core.LogRecord, resource []core.SafeAttribute) []byte {
+	encoded := make([][]byte, len(records))
+	for i := range records {
+		encoded[i] = logRecordMessage(&records[i]).buf
+	}
+	return encodeLogRequest(records, encoded, resourceMessage(resource))
+}
+
+// LogRequest is one request body (uncompressed) and the number of records in it.
+type LogRequest struct {
+	Body    []byte
+	Records int
+}
+
+// EncodeLogRequests splits records, in order, into OTLP requests of at most maxBytes each (uncompressed); a record
+// that is bigger than maxBytes on its own goes alone.
+func EncodeLogRequests(records []core.LogRecord, resource []core.SafeAttribute, maxBytes int) []LogRequest {
+	res := resourceMessage(resource)
+	encoded := make([][]byte, len(records))
+	for i := range records {
+		encoded[i] = logRecordMessage(&records[i]).buf
+	}
+	// An upper bound of the request size: every length prefix of a container counted at its widest (5 bytes).
+	base := 1 + 5 + field(len(res.buf))
+	var requests []LogRequest
+	start, size := 0, base
+	scopes := map[string]bool{}
+	for i := range records {
+		grow := field(len(encoded[i]))
+		if name := records[i].Scope; !scopes[name] {
+			grow += 1 + 5 + field(field(len(name)))
+		}
+		if i > start && size+grow > maxBytes {
+			requests = append(requests, LogRequest{encodeLogRequest(records[start:i], encoded[start:i], res), i - start})
+			start, size = i, base
+			clear(scopes)
+			grow = field(len(encoded[i])) + 1 + 5 + field(field(len(records[i].Scope)))
+		}
+		scopes[records[i].Scope] = true
+		size += grow
+	}
+	if start < len(records) {
+		requests = append(requests, LogRequest{encodeLogRequest(records[start:], encoded[start:], res), len(records) - start})
+	}
+	return requests
+}
+
+// field is the size of a length-delimited field (tag below 16) holding n bytes.
+func field(n int) int {
+	size := 2 + n
+	for v := n >> 7; v > 0; v >>= 7 {
+		size++
+	}
+	return size
+}
+
+func resourceMessage(resource []core.SafeAttribute) *writer {
+	w := &writer{}
+	attributes(w, 1, resource)
+	return w
+}
+
+func encodeLogRequest(records []core.LogRecord, encoded [][]byte, res *writer) []byte {
 	type scope struct {
 		name    string
-		records []*core.LogRecord
+		records []int
 	}
 	var scopes []*scope
 	index := map[string]*scope{}
 	for i := range records {
-		record := &records[i]
-		found := index[record.Scope]
+		found := index[records[i].Scope]
 		if found == nil {
-			found = &scope{name: record.Scope}
-			index[record.Scope] = found
+			found = &scope{name: records[i].Scope}
+			index[records[i].Scope] = found
 			scopes = append(scopes, found)
 		}
-		found.records = append(found.records, record)
+		found.records = append(found.records, i)
 	}
 	resourceLogs := &writer{}
-	resourceWriter := &writer{}
-	attributes(resourceWriter, 1, resource)
-	resourceLogs.message(1, resourceWriter)
+	resourceLogs.message(1, res)
 	for _, s := range scopes {
 		scopeLogs := &writer{}
 		scopeWriter := &writer{}
 		scopeWriter.str(1, s.name)
 		scopeLogs.message(1, scopeWriter)
-		for _, record := range s.records {
-			scopeLogs.message(2, logRecordMessage(record))
+		for _, i := range s.records {
+			scopeLogs.bytes(2, encoded[i])
 		}
 		resourceLogs.message(2, scopeLogs)
 	}

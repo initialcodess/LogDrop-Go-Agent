@@ -5,8 +5,10 @@ behaves exactly like the LogDrop Java, Node.js, Python and .NET agents (the shar
 from the Java agent, the reference). A Go binary cannot load an agent at run time, so the service adds a few lines:
 `logdrop.Start` and one line per traced library. Backend logs are off by default: with `LOGDROP_LOGS_ENABLED=true` and
 one `slog.SetDefault(slog.New(logdrop.SlogHandler(slog.Default().Handler())))` line, `log/slog` WARN and higher records
-go to LogDrop's `/v1/logs`, masked (rules and cases in `conformance/logs`, shared with the other agents). Customer
-guide: [docs/quickstart.md](docs/quickstart.md).
+go to LogDrop's `/v1/logs`, masked (rules and cases in `conformance/logs`, shared with the other agents); net/http's
+own errors (recovered handler panics) need `http.Server.ErrorLog` set to
+`slog.NewLogLogger(slog.Default().With(logdrop.LoggerKey, "net/http").Handler(), slog.LevelError)`. Customer guide:
+[docs/quickstart.md](docs/quickstart.md).
 
 | Path | What it is |
 |---|---|

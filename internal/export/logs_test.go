@@ -1,8 +1,12 @@
 package export
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -163,7 +167,7 @@ func TestLogQueueOverflowIsDropped(t *testing.T) {
 	transport := &logTransport{}
 	clock := &fakeClock{}
 	p := NewLogPipeline(transport, FixedKey("ldtk_logs"), diag.New(func(string) {}, nil), "gzip", time.Second, time.Hour,
-		nil, LogPipelineOptions{Clock: clock.clock, QueueSize: 5, BatchSize: 100})
+		nil, LogPipelineOptions{Clock: clock.clock, QueueSize: 5})
 	defer p.Shutdown(time.Second)
 	for range 8 {
 		emit(p, "x")
@@ -235,7 +239,7 @@ func TestLog403WithoutReasonIsNotAPause(t *testing.T) {
 	p.Flush(5 * time.Second)
 	emit(p, "b")
 	p.Flush(5 * time.Second)
-	if p.Paused() || p.Failed() != 2 || p.Dropped() != 0 || transport.requests() != 2 {
+	if p.Paused() || p.Failed() != 2 || p.Dropped() != 2 || transport.requests() != 2 {
 		t.Fatalf("paused %v failed %d dropped %d", p.Paused(), p.Failed(), p.Dropped())
 	}
 }
@@ -249,6 +253,122 @@ func TestLogRetriesLikeTraces(t *testing.T) {
 	}
 	if transport.requests() != 3 || p.Exported() != 1 {
 		t.Fatalf("requests %d exported %d", transport.requests(), p.Exported())
+	}
+}
+
+func TestLogFailedRequestIsDroppedAndReported(t *testing.T) {
+	transport := &logTransport{answers: []Attempt{{Status: 400}}}
+	p := newTestLogs(t, transport, &fakeClock{}, nil)
+	emit(p, "a")
+	emit(p, "b")
+	p.Flush(5 * time.Second)
+	if p.Failed() != 2 || p.Dropped() != 2 || p.Exported() != 0 {
+		t.Fatalf("failed %d dropped %d exported %d", p.Failed(), p.Dropped(), p.Exported())
+	}
+	emit(p, "c")
+	p.Flush(5 * time.Second)
+	records := transport.records(t)
+	if last := records[len(records)-1]; last.Body != "c" || last.Attributes["logdrop.dropped_records"] != int64(2) {
+		t.Fatalf("next record %+v", last)
+	}
+}
+
+// Records wait for the schedule delay however many are queued: no request before it, then one cycle.
+func TestLogSendsOncePerScheduleDelay(t *testing.T) {
+	transport := &logTransport{}
+	clock := &fakeClock{}
+	p := NewLogPipeline(transport, FixedKey("ldtk_logs"), diag.New(func(string) {}, nil), "gzip", time.Second,
+		300*time.Millisecond, nil, LogPipelineOptions{Clock: clock.clock})
+	defer p.Shutdown(time.Second)
+	for i := range 2000 {
+		if i%200 == 0 {
+			clock.advance(time.Second)
+		}
+		emit(p, "queued")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if transport.requests() != 0 {
+		t.Fatalf("%d requests before the schedule delay", transport.requests())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for p.Exported() < 2000 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p.Exported() != 2000 || transport.requests() != 1 {
+		t.Fatalf("exported %d in %d requests", p.Exported(), transport.requests())
+	}
+	if LogScheduleDelay != 5*time.Second || LogQueueSize != 2048 || LogRequestBytes != 100_000 {
+		t.Fatal("contract values changed")
+	}
+}
+
+// A cycle bigger than the request limit goes out as several requests, each at most the limit uncompressed, in order.
+func TestLogRequestsAreSplitBySize(t *testing.T) {
+	transport := &logTransport{}
+	clock := &fakeClock{}
+	p := newTestLogs(t, transport, clock, nil)
+	scopes := []string{"orders", "payments", "a-much-longer-logger-name.for.the.scope"}
+	for i := range 1500 {
+		if i%200 == 0 {
+			clock.advance(time.Second)
+		}
+		if !p.Admit() {
+			t.Fatal("not admitted")
+		}
+		raw := warn(strings.Repeat("x", 300+i%700) + " #" + strconv.Itoa(i))
+		raw.Scope = scopes[i%len(scopes)]
+		p.Add(raw)
+	}
+	if !p.Flush(10 * time.Second) {
+		t.Fatal("flush")
+	}
+	transport.mu.Lock()
+	bodies := transport.bodies
+	transport.mu.Unlock()
+	if len(bodies) < 8 {
+		t.Fatalf("%d requests", len(bodies))
+	}
+	for i, b := range bodies {
+		reader, err := gzip.NewReader(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) > LogRequestBytes || (i < len(bodies)-1 && len(raw) < LogRequestBytes*9/10) {
+			t.Fatalf("request %d of %d bytes", i, len(raw))
+		}
+	}
+	records := transport.records(t)
+	if len(records) != 1500 || p.Exported() != 1500 || p.Dropped() != 0 {
+		t.Fatalf("%d records, exported %d", len(records), p.Exported())
+	}
+	// A request groups its records by scope; each scope keeps its order, and every record arrives once.
+	seen, last := map[int]bool{}, map[string]int{}
+	for _, r := range records {
+		n, err := strconv.Atoi(r.Body[strings.LastIndex(r.Body, "#")+1:])
+		if err != nil || seen[n] || r.Scope != scopes[n%len(scopes)] {
+			t.Fatalf("record %q in %q", r.Body[len(r.Body)-6:], r.Scope)
+		}
+		if previous, ok := last[r.Scope]; ok && n < previous {
+			t.Fatalf("scope %s out of order: %d after %d", r.Scope, n, previous)
+		}
+		seen[n], last[r.Scope] = true, n
+	}
+}
+
+func TestEncodeLogRequestsKeepsAnOversizedRecordAlone(t *testing.T) {
+	big := core.LogRecord{Body: strings.Repeat("y", 3000), Scope: "s", SeverityNumber: 13}
+	small := core.LogRecord{Body: "z", Scope: "s", SeverityNumber: 13}
+	requests := EncodeLogRequests([]core.LogRecord{small, big, small}, nil, 1000)
+	if len(requests) != 3 || requests[1].Records != 1 || len(requests[1].Body) < 3000 {
+		t.Fatalf("%d requests", len(requests))
+	}
+	if one := EncodeLogRequests([]core.LogRecord{small, big, small}, nil, 1<<20); len(one) != 1 ||
+		!bytes.Equal(one[0].Body, EncodeLogs([]core.LogRecord{small, big, small}, nil)) {
+		t.Fatal("one request equals EncodeLogs")
 	}
 }
 

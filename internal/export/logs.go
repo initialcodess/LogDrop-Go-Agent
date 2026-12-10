@@ -18,7 +18,8 @@ import (
 // Log export bounds and pauses (conformance/logs/log-export.json).
 const (
 	LogQueueSize       = 2048
-	LogBatchSize       = 512
+	LogScheduleDelay   = 5 * time.Second
+	LogRequestBytes    = 100_000
 	LogRateWindow      = time.Second
 	DefaultRetryAfter  = 60 * time.Second
 	MaxRetryAfter      = time.Hour
@@ -27,9 +28,12 @@ const (
 )
 
 // LogPipeline sends WARN+ backend log records to <endpoint>/v1/logs, in memory only: a rate limit of 200 records per
-// one-second window, a bounded queue (overflow dropped), one worker goroutine that sends one batch at a time with the
-// trace exporter's retry schedule, and pauses after 429 (Retry-After) and 403 logs-disabled during which records are
-// dropped. It never blocks the logging goroutine and never touches the trace pipeline.
+// one-second window checked before a record is built, a queue of at most 2,048 records (overflow dropped), one worker
+// goroutine that sends what is queued once per schedule delay (5 s; sooner only on Flush and shutdown) in requests of
+// at most 100 KB uncompressed, one after another, with the trace exporter's retry schedule, and pauses after 429
+// (Retry-After) and 403 logs-disabled during which records are dropped. Every record that is not delivered (rate
+// limit, pause, full queue, failed request) counts as dropped and is reported by the next record's
+// logdrop.dropped_records. It never blocks the logging goroutine and never touches the trace pipeline.
 type LogPipeline struct {
 	transport   Transport
 	keys        *KeySource
@@ -41,7 +45,7 @@ type LogPipeline struct {
 	clock       func() time.Duration
 	wall        func() time.Time
 	maxQueue    int
-	batchSize   int
+	maxRequest  int
 	delay       time.Duration
 
 	windowMu    sync.Mutex
@@ -67,11 +71,11 @@ type LogPipeline struct {
 
 // LogPipelineOptions replace the clocks and sizes in tests; zero values are the defaults.
 type LogPipelineOptions struct {
-	Clock     func() time.Duration
-	Wall      func() time.Time
-	Retry     *RetrySchedule
-	QueueSize int
-	BatchSize int
+	Clock        func() time.Duration
+	Wall         func() time.Time
+	Retry        *RetrySchedule
+	QueueSize    int
+	RequestBytes int
 }
 
 // NewLogPipeline starts the worker.
@@ -79,7 +83,7 @@ func NewLogPipeline(transport Transport, keys *KeySource, diagnostics *diag.Diag
 	timeout, scheduleDelay time.Duration, resource []core.SafeAttribute, options LogPipelineOptions) *LogPipeline {
 	p := &LogPipeline{transport: transport, keys: keys, retry: options.Retry, diagnostics: diagnostics,
 		gzip: compression == "gzip", timeout: timeout, resource: resource, clock: options.Clock, wall: options.Wall,
-		maxQueue: options.QueueSize, batchSize: options.BatchSize, delay: scheduleDelay,
+		maxQueue: options.QueueSize, maxRequest: options.RequestBytes, delay: scheduleDelay,
 		wake: make(chan struct{}, 1), flushedSignal: make(chan struct{}), done: make(chan struct{})}
 	if p.clock == nil {
 		p.clock = diag.Monotonic
@@ -93,8 +97,11 @@ func NewLogPipeline(transport Transport, keys *KeySource, diagnostics *diag.Diag
 	if p.maxQueue <= 0 {
 		p.maxQueue = LogQueueSize
 	}
-	if p.batchSize <= 0 {
-		p.batchSize = LogBatchSize
+	if p.maxRequest <= 0 {
+		p.maxRequest = LogRequestBytes
+	}
+	if p.delay <= 0 {
+		p.delay = LogScheduleDelay
 	}
 	p.window = -1
 	go p.run()
@@ -154,18 +161,17 @@ func (p *LogPipeline) Add(raw *core.RawLogRecord) {
 	}
 	record.DroppedRecords = p.sinceExported.Swap(0)
 	p.records = append(p.records, record)
-	if len(p.records) >= p.batchSize {
-		p.signal()
-	}
 }
 
 // Exported counts records LogDrop accepted.
 func (p *LogPipeline) Exported() int64 { return p.exported.Load() }
 
-// Dropped counts records left out by the rate limit, a pause, a full queue or a 429/403 logs-disabled answer.
+// Dropped counts records that were not delivered: the rate limit, a pause, a full queue, a 429/403 logs-disabled
+// answer and every failed request (Failed counts those again on their own).
 func (p *LogPipeline) Dropped() int64 { return p.dropped.Load() }
 
-// Failed counts records that could not be sent.
+// Failed counts records whose request failed (no answer after the retries, or an error status); they are in Dropped
+// too.
 func (p *LogPipeline) Failed() int64 { return p.failed.Load() }
 
 // Pending counts queued records and records in a request being sent.
@@ -188,7 +194,7 @@ func (p *LogPipeline) run() {
 		deadline := time.NewTimer(p.delay)
 		for {
 			p.mu.Lock()
-			idle := !p.shutdown && p.flushRequested == p.flushed && len(p.records) < p.batchSize
+			idle := !p.shutdown && p.flushRequested == p.flushed
 			p.mu.Unlock()
 			if !idle {
 				break
@@ -219,37 +225,47 @@ func (p *LogPipeline) run() {
 	}
 }
 
+// sendQueued sends what is queued, split into requests of at most maxRequest bytes; with drain (Flush, shutdown) also
+// what was queued meanwhile.
 func (p *LogPipeline) sendQueued(drain bool) {
-	first := true
 	for {
 		p.mu.Lock()
-		if len(p.records) == 0 || (!drain && !first && len(p.records) < p.batchSize) {
-			p.mu.Unlock()
+		batch := p.records
+		p.records = nil
+		p.pending.Add(int64(len(batch)))
+		p.mu.Unlock()
+		if len(batch) == 0 {
 			return
 		}
-		count := min(p.batchSize, len(p.records))
-		batch := make([]core.LogRecord, count)
-		copy(batch, p.records[:count])
-		p.records = append(p.records[:0:0], p.records[count:]...)
-		p.pending.Add(int64(count))
-		p.mu.Unlock()
-		first = false
 		p.exportSafely(batch)
-		p.pending.Add(-int64(count))
+		if !drain {
+			return
+		}
 	}
 }
 
 func (p *LogPipeline) exportSafely(batch []core.LogRecord) {
+	remaining := int64(len(batch))
 	defer func() {
 		if recover() != nil {
-			p.failed.Add(int64(len(batch)))
+			p.fail(remaining)
 		}
+		p.pending.Add(-int64(len(batch)))
 	}()
-	p.export(batch)
+	for _, request := range EncodeLogRequests(batch, p.resource, p.maxRequest) {
+		n := int64(request.Records)
+		p.export(p.compress(request.Body), n)
+		remaining -= n
+	}
 }
 
-func (p *LogPipeline) body(records []core.LogRecord) []byte {
-	serialized := EncodeLogs(records, p.resource)
+// fail counts records whose request failed; they are dropped records too.
+func (p *LogPipeline) fail(n int64) {
+	p.failed.Add(n)
+	p.drop(n)
+}
+
+func (p *LogPipeline) compress(serialized []byte) []byte {
 	if !p.gzip {
 		return serialized
 	}
@@ -260,20 +276,18 @@ func (p *LogPipeline) body(records []core.LogRecord) []byte {
 	return buffer.Bytes()
 }
 
-// export sends one batch: retried like the trace exporter on no response and 502/503/504; 429 and 403
-// logs-disabled pause log sending and drop the batch.
-func (p *LogPipeline) export(batch []core.LogRecord) {
-	n := int64(len(batch))
+// export sends one request of n records: retried like the trace exporter on no response and 502/503/504; 429 and 403
+// logs-disabled pause log sending and drop the request.
+func (p *LogPipeline) export(body []byte, n int64) {
 	if p.Paused() {
 		p.drop(n)
 		return
 	}
 	if p.keys.Current() == "" {
 		p.diagnostics.Warn("logs-key-missing", "LogDrop ingest key is not available. Log export skipped.")
-		p.failed.Add(n)
+		p.fail(n)
 		return
 	}
-	body := p.body(batch)
 	var window *time.Duration
 	retries, answered := 0, 0
 	var answeredSince *time.Duration
@@ -328,13 +342,13 @@ func (p *LogPipeline) export(batch []core.LogRecord) {
 
 func (p *LogPipeline) result(last *Attempt, n int64) {
 	if last == nil {
-		p.failed.Add(n)
+		p.fail(n)
 		return
 	}
 	if !last.Answered() {
 		p.diagnostics.Warn("logs-unreachable", "LogDrop is not reachable. Log export failed.")
 		p.diagnostics.Debug("Log export failed: " + last.Code + ".")
-		p.failed.Add(n)
+		p.fail(n)
 		return
 	}
 	status := last.Status
@@ -361,7 +375,7 @@ func (p *LogPipeline) result(last *Attempt, n int64) {
 	default:
 		p.diagnostics.Warn(fmt.Sprintf("logs-http-%d", status), fmt.Sprintf("LogDrop rejected log export (HTTP %d).", status))
 	}
-	p.failed.Add(n)
+	p.fail(n)
 }
 
 // RetryAfter reads a Retry-After header: delta-seconds or an HTTP date; 60 s when missing or unparsable; at most

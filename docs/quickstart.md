@@ -126,6 +126,23 @@ defer logdrop.Start()()
 slog.SetDefault(slog.New(logdrop.SlogHandler(slog.Default().Handler())))   // local logging stays as it was
 ```
 
+Go's HTTP server does not write its own errors through `slog`: a handler panic is recovered and logged as
+`http: panic serving <client>: <value>` with the stack to `http.Server.ErrorLog`, else to the `log` package, which
+`slog.SetDefault` turns into `INFO` records (not sent). To send them to LogDrop as `ERROR`, set `ErrorLog` after the
+`slog.SetDefault` line:
+
+```go
+server := &http.Server{
+	Addr:    ":8080",
+	Handler: logdrop.Handler(mux),
+	// net/http's own errors (recovered panics, TLS handshake failures) as ERROR records with the logger name net/http
+	ErrorLog: slog.NewLogLogger(slog.Default().With(logdrop.LoggerKey, "net/http").Handler(), slog.LevelError),
+}
+```
+
+The panic value and the stack are in the message (masked like any message); these records carry no trace ID, because
+the server logs them without the request's context.
+
 - Off (the default), `SlogHandler` returns your handler itself: nothing is added, no request is made.
 - Only `WARN`, `ERROR` and higher records (`slog.LevelError+4` and up count as fatal) are sent; every record still goes
   to your own handler unchanged. To combine handlers yourself, `logdrop.NewSlogHandler()` is the LogDrop side alone.
@@ -140,11 +157,14 @@ slog.SetDefault(slog.New(logdrop.SlogHandler(slog.Default().Handler())))   // lo
   `<secret>`.
 - Limits: message 8 KB, stack trace 16 KB, exception message and attribute values 1 KB (cut with `…(truncated)`), 32
   attributes per record, 200 records per second per process (the next record sent carries `logdrop.dropped_records`).
-  Records wait in memory only (at most 2,048) and are never written to disk; logging never waits for LogDrop.
+  The limit is checked first, so a record over it costs almost nothing. Records wait in memory only (at most 2,048)
+  and are never written to disk; logging never waits for LogDrop. They are sent every 5 seconds (and when the service
+  stops), in requests of at most 100 KB before compression.
 - When LogDrop answers `429` (storage or rate limit) the package stops sending logs for `Retry-After` (60 s by default,
   at most 1 hour); when logs are not enabled for the project (`403 logs-disabled`) it stops for 10 minutes. Records
-  meanwhile are dropped. Traces are never affected. `logdrop.ExportStatus()` counts exported, dropped, failed and
-  pending log records.
+  meanwhile are dropped. A request that fails (no answer after the usual retries, or another error status) is dropped
+  too. Every dropped record counts in `logdrop.dropped_records` on the next record sent. Traces are never affected.
+  `logdrop.ExportStatus()` counts exported, dropped, failed (also in dropped) and pending log records.
 
 ## Troubleshooting
 

@@ -154,10 +154,10 @@ type Status struct {
 	LogsEnabled bool
 	// ExportedLogRecords were accepted by LogDrop.
 	ExportedLogRecords int64
-	// DroppedLogRecords were left out by the 200 per second limit, a full queue, or a pause after HTTP 429 or 403
-	// logs-disabled.
+	// DroppedLogRecords were not delivered: the 200 per second limit, a full queue, a pause after HTTP 429 or 403
+	// logs-disabled, or a failed request.
 	DroppedLogRecords int64
-	// FailedLogRecords could not be sent.
+	// FailedLogRecords were in a request that failed (also counted in DroppedLogRecords).
 	FailedLogRecords int64
 	// PendingLogRecords wait to be sent.
 	PendingLogRecords int64
