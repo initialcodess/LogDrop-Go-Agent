@@ -5,7 +5,9 @@
 //	PORT (28120), REDIS_URL (host:port, REDIS_PASSWORD), DATABASE_URL (postgres://...), DEMO_SPRING_URL (a Java demo,
 //	for one trace across both), DEMO_SCHEDULED_DELAY and DEMO_TRAFFIC_INTERVAL (seconds, 0 = off).
 //
-// With LOGDROP_LOGS_ENABLED=true, /logs/demo sends a WARN and an ERROR (inside a span) to LogDrop, masked.
+// With LOGDROP_LOGS_ENABLED=true, /logs/demo sends a WARN and an ERROR (inside a span) to LogDrop, masked. Test routes:
+// /logs/storm?n=N (N WARNs, 1..5000), /logs/leak?kind=email|token|card|sql|url|phone|db|all (an unhandled panic that
+// net/http's server logs) and /logs/inject?id=1|2|3 (one ERROR with a new template).
 package main
 
 import (
@@ -95,6 +97,69 @@ func (d *demo) recentOrders(ctx context.Context, limit int) ([]map[string]any, e
 	}
 	return orders, rows.Err()
 }
+
+// leakError is the panic value of /logs/leak.
+type leakError struct{ message string }
+
+func (e *leakError) Error() string { return e.message }
+
+var leakKinds = []struct{ kind, message string }{
+	{"email", "customer ali.veli@example.com not found"},
+	{"token", "upstream refused Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlLXRlc3Q and token=sk_test_51Habc123XYZ"},
+	{"card", "charge failed for card 4111 1111 1111 1111 (exp 12/29)"},
+	{"sql", "duplicate key: INSERT INTO users(email, card, password) VALUES ('ayse@example.com', '5500-0000-0000-0004', 'password=hunter2')"},
+	{"url", "callback failed: https://pay.example.com/cb?email=mehmet@example.com&token=abc123secret&card=4111111111111111&ip=10.20.30.40"},
+	{"phone", "SMS to +90 532 123 45 67 failed"},
+}
+
+// leakMessage is the message of one kind, or of every kind for "all" (the default).
+func leakMessage(kind string) (string, bool) {
+	if kind == "" || kind == "all" {
+		parts := make([]string, len(leakKinds))
+		for i, k := range leakKinds {
+			parts[i] = k.message
+		}
+		return strings.Join(parts, "; "), true
+	}
+	for _, k := range leakKinds {
+		if k.kind == kind {
+			return k.message, true
+		}
+	}
+	return "", false
+}
+
+// duplicateRow inserts the same e-mail twice into a temporary table with a unique column and returns the driver's
+// error.
+func (d *demo) duplicateRow(ctx context.Context) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.ExecContext(ctx, "CREATE TEMP TABLE leak_users (email TEXT UNIQUE) ON COMMIT DROP"); err != nil {
+		return err
+	}
+	for range 2 {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO leak_users (email) VALUES ('dup@example.com')"); err != nil {
+			return err
+		}
+	}
+	return errors.New("duplicate insert unexpectedly succeeded")
+}
+
+// The errors of /logs/inject, one new log template each.
+type LedgerMismatchError struct{ message string }
+
+func (e *LedgerMismatchError) Error() string { return e.message }
+
+type WebhookSignatureError struct{ message string }
+
+func (e *WebhookSignatureError) Error() string { return e.message }
+
+type CacheWarmupError struct{ message string }
+
+func (e *CacheWarmupError) Error() string { return e.message }
 
 // failure is returned by /trace/fail; only its type (*main.failure) is exported, never its message.
 type failure struct{ message string }
@@ -190,6 +255,58 @@ func (d *demo) routes() http.Handler {
 		reply(w, 200, map[string]string{"traceId": traceID})
 	})
 
+	// Test routes for backend log export (overhead, masking of the framework's own error log, new error templates).
+	logsLogger := slog.With(logdrop.LoggerKey, "demo.logs")
+	mux.HandleFunc("GET /logs/storm", func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.Atoi(r.URL.Query().Get("n"))
+		if err != nil {
+			n = 50
+		}
+		n = min(max(n, 1), 5000)
+		for i := range n {
+			logsLogger.WarnContext(r.Context(), fmt.Sprintf("storm warning %d for user storm%d@example.com", i, i))
+		}
+		reply(w, 200, map[string]int{"warned": n})
+	})
+
+	// An unhandled panic: net/http's server recovers it and writes "http: panic serving <addr>: <value>" and the stack
+	// to Server.ErrorLog (set in main to a log.Logger over the slog handler, at ERROR). The client gets no response.
+	mux.HandleFunc("GET /logs/leak", func(w http.ResponseWriter, r *http.Request) {
+		kind := r.URL.Query().Get("kind")
+		if kind == "db" {
+			if d.db == nil {
+				reply(w, 503, map[string]string{"error": "DATABASE_URL is not set"})
+				return
+			}
+			panic(d.duplicateRow(r.Context()))
+		}
+		message, ok := leakMessage(kind)
+		if !ok {
+			reply(w, 400, map[string]string{"error": "unknown kind"})
+			return
+		}
+		panic(&leakError{message})
+	})
+
+	mux.HandleFunc("GET /logs/inject", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+		var message string
+		var err error
+		switch id {
+		case 1:
+			message, err = "Ledger reconciliation mismatch between batch totals", &LedgerMismatchError{"batch totals differ"}
+		case 2:
+			message, err = "Partner webhook signature rejected", &WebhookSignatureError{"signature header invalid"}
+		case 3:
+			message, err = "Shard map missing during cache warmup", &CacheWarmupError{"shard map not found"}
+		default:
+			reply(w, 400, map[string]string{"error": "id must be 1, 2 or 3"})
+			return
+		}
+		logsLogger.ErrorContext(r.Context(), message, "err", err)
+		reply(w, 200, map[string]int{"injected": id})
+	})
+
 	mux.HandleFunc("GET /trace/downstream", func(w http.ResponseWriter, r *http.Request) {
 		target := "/trace/status/200"
 		if r.URL.Query().Get("fail") == "true" {
@@ -277,7 +394,11 @@ func main() {
 		}
 		d.db = db
 	}
-	server := &http.Server{Addr: ":" + d.port, Handler: d.routes(), ReadHeaderTimeout: 10 * time.Second}
+	// net/http writes its own errors (a recovered handler panic: "http: panic serving ...") to ErrorLog, else to the log
+	// package, which slog.SetDefault turns into INFO records that are not exported. ErrorLog over the slog handler at
+	// ERROR sends them to LogDrop with the logger name net/http.
+	errorLog := slog.NewLogLogger(slog.Default().With(logdrop.LoggerKey, "net/http").Handler(), slog.LevelError)
+	server := &http.Server{Addr: ":" + d.port, Handler: d.routes(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: errorLog}
 	if every := seconds("DEMO_SCHEDULED_DELAY"); every > 0 {
 		go d.scheduled(ctx, every)
 	}
