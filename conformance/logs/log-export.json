@@ -52,7 +52,8 @@
     "429": "stop sending logs for Retry-After seconds (delta-seconds or HTTP date; 60 s when missing or unparsable, at most 3600 s); records meanwhile are dropped, not queued",
     "403 + X-LogDrop-Reason: logs-disabled": "stop sending logs for 10 minutes (drop meanwhile); traces are not affected",
     "other 403/401": "same handling as the agent's trace exporter (credentials)",
-    "5xx/network": "the agent's normal OTLP retry; never more than the in-memory batch queue; never written to disk"
+    "503 + body {\"error\":\"credential_validation_unavailable\"}": "keep the round's records queued (same queue bound, overflow dropped and counted) and send the same round again after Retry-After (5 s when missing or unreadable), then after 5, 10, 20, 40 s (40 s again); no other log request meanwhile; 2 minutes after the first such 503 drop the round and count it (with the dropped counts its records carried)",
+    "5xx/network": "(other 503 bodies, 502, 504, no response) the agent's normal OTLP retry; never more than the in-memory batch queue; never written to disk"
   },
   "truncation": [
     {
