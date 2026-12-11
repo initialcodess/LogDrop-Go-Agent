@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -26,6 +27,9 @@ type Attempt struct {
 	// RetryAfter and Reason are the answer's Retry-After and X-LogDrop-Reason headers (read by the log exporter).
 	RetryAfter string
 	Reason     string
+	// Error is the "error" field of a 503 answer's JSON body (credential_validation_unavailable: the log exporter
+	// keeps the round and sends it again).
+	Error string
 }
 
 // Answered reports a status line.
@@ -104,10 +108,20 @@ func (s *HTTPSender) Send(body []byte, key string) Attempt {
 	if err != nil {
 		return classify(err, written.Load())
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
-	_ = response.Body.Close()
-	return Attempt{Status: response.StatusCode, RetryAfter: response.Header.Get("Retry-After"),
+	answer := Attempt{Status: response.StatusCode, RetryAfter: response.Header.Get("Retry-After"),
 		Reason: response.Header.Get("X-LogDrop-Reason")}
+	answerBody := io.LimitReader(response.Body, 64<<10)
+	if response.StatusCode == http.StatusServiceUnavailable {
+		var problem struct {
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(answerBody).Decode(&problem) == nil {
+			answer.Error = problem.Error
+		}
+	}
+	_, _ = io.Copy(io.Discard, answerBody)
+	_ = response.Body.Close()
+	return answer
 }
 
 func classify(err error, written bool) Attempt {
