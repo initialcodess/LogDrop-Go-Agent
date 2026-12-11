@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,8 @@ import (
 
 type gateway struct {
 	mu       sync.Mutex
+	logs     []otlptest.LogRecord
+	logKeys  []string
 	spans    []otlptest.Span
 	resource map[string]any
 	keys     []string
@@ -29,6 +32,19 @@ type gateway struct {
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	if r.URL.Path == "/v1/logs" && r.Header.Get("Content-Encoding") == "gzip" {
+		logs, err := otlptest.DecodeLogs(body)
+		if err != nil || logs.Resource["service.name"] != "orders" {
+			w.WriteHeader(400)
+			return
+		}
+		g.mu.Lock()
+		g.logs = append(g.logs, logs.Records...)
+		g.logKeys = append(g.logKeys, r.Header.Get("x-logdrop-ingest-key"))
+		g.mu.Unlock()
+		w.WriteHeader(200)
+		return
+	}
 	request, err := otlptest.Decode(body)
 	if err != nil || r.URL.Path != "/v1/traces" || r.Header.Get("Content-Encoding") != "gzip" {
 		w.WriteHeader(400)
@@ -69,7 +85,9 @@ func TestTracingEndToEnd(t *testing.T) {
 	t.Setenv("LOGDROP_RELEASE", "1.4.2")
 	t.Setenv("LOGDROP_ALLOWED_ATTRIBUTE_KEYS", "order.type")
 	t.Setenv("LOGDROP_SCHEDULE_DELAY", "50ms")
+	t.Setenv("LOGDROP_LOGS_ENABLED", "true")
 	shutdown := logdrop.Start()
+	logger := slog.New(logdrop.SlogHandler(slog.NewTextHandler(io.Discard, nil)))
 	if !logdrop.IsAgentAttached() {
 		t.Fatal("not attached")
 	}
@@ -90,6 +108,8 @@ func TestTracingEndToEnd(t *testing.T) {
 				return err
 			}
 			response.Body.Close()
+			logger.InfoContext(ctx, "price requested")
+			logger.ErrorContext(ctx, "price failed for a@b.c", "err", errors.New("token=private"))
 			return &fs.PathError{Op: "open", Path: "/private/path", Err: errors.New("private message")}
 		})
 		if err == nil {
@@ -120,6 +140,16 @@ func TestTracingEndToEnd(t *testing.T) {
 	if len(custom.Events) != 2 || custom.Events[1].Name != "exception" ||
 		custom.Events[1].Attributes["exception.type"] != "*fs.PathError" || len(custom.Events[1].Attributes) != 1 {
 		t.Fatalf("custom span events %+v", custom.Events)
+	}
+	g.mu.Lock()
+	logs, logKeys := g.logs, g.logKeys
+	g.mu.Unlock()
+	if len(logs) != 1 || logs[0].Body != "price failed for <email>" || logs[0].TraceID != custom.TraceID ||
+		logs[0].SpanID != custom.SpanID || logs[0].Attributes["exception.message"] != "token=<secret>" || logKeys[0] != "ldtk_first" {
+		t.Fatalf("log records %+v", logs)
+	}
+	if s := logdrop.ExportStatus(); !s.LogsEnabled || s.ExportedLogRecords != 1 {
+		t.Fatalf("log status %+v", s)
 	}
 	call, ok := g.find("GET")
 	if !ok || call.ParentSpanID != custom.SpanID || call.Kind != 3 {

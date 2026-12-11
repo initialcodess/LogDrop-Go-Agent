@@ -1,4 +1,4 @@
-// Package otlptest decodes the OTLP trace requests the agent sends, for tests: only the fields the encoder writes.
+// Package otlptest decodes the OTLP trace and log requests the agent sends, for tests: only the fields the encoder writes.
 package otlptest
 
 import (
@@ -229,4 +229,106 @@ func decodeSpan(b []byte) Span {
 		}
 	}
 	return s
+}
+
+// LogRecord is a decoded log record.
+type LogRecord struct {
+	Time, Observed         uint64
+	SeverityNumber         int
+	SeverityText, Body     string
+	Attributes             map[string]any
+	DroppedAttributes      int
+	Flags                  uint32
+	TraceID, SpanID, Scope string
+}
+
+// LogsRequest is a decoded ExportLogsServiceRequest with one resource.
+type LogsRequest struct {
+	Resource map[string]any
+	Records  []LogRecord
+}
+
+func gunzip(body []byte) ([]byte, error) {
+	if len(body) > 2 && body[0] == 0x1f && body[1] == 0x8b {
+		r, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		return io.ReadAll(r)
+	}
+	return body, nil
+}
+
+// DecodeLogs decodes a log export body, gunzipping it first when it is compressed.
+func DecodeLogs(body []byte) (LogsRequest, error) {
+	request := LogsRequest{Resource: map[string]any{}}
+	body, err := gunzip(body)
+	if err != nil {
+		return request, err
+	}
+	top, err := fields(body)
+	if err != nil {
+		return request, err
+	}
+	for _, rl := range top {
+		for _, f := range must(rl.bytes) {
+			switch f.number {
+			case 1:
+				for _, a := range must(f.bytes) {
+					keyValue(a.bytes, request.Resource)
+				}
+			case 2:
+				var scope string
+				var records [][]byte
+				for _, s := range must(f.bytes) {
+					if s.number == 1 {
+						for _, sf := range must(s.bytes) {
+							if sf.number == 1 {
+								scope = string(sf.bytes)
+							}
+						}
+					} else if s.number == 2 {
+						records = append(records, s.bytes)
+					}
+				}
+				for _, b := range records {
+					record := decodeLogRecord(b)
+					record.Scope = scope
+					request.Records = append(request.Records, record)
+				}
+			}
+		}
+	}
+	return request, nil
+}
+
+func decodeLogRecord(b []byte) LogRecord {
+	r := LogRecord{Attributes: map[string]any{}}
+	for _, f := range must(b) {
+		switch f.number {
+		case 1:
+			r.Time = f.varint
+		case 2:
+			r.SeverityNumber = int(f.varint)
+		case 3:
+			r.SeverityText = string(f.bytes)
+		case 5:
+			if v, ok := anyValue(f.bytes).(string); ok {
+				r.Body = v
+			}
+		case 6:
+			keyValue(f.bytes, r.Attributes)
+		case 7:
+			r.DroppedAttributes = int(f.varint)
+		case 8:
+			r.Flags = uint32(f.varint)
+		case 9:
+			r.TraceID = hex.EncodeToString(f.bytes)
+		case 10:
+			r.SpanID = hex.EncodeToString(f.bytes)
+		case 11:
+			r.Observed = f.varint
+		}
+	}
+	return r
 }

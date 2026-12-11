@@ -10,6 +10,10 @@
 //
 // Without LOGDROP_ENDPOINT, with invalid settings or with LOGDROP_ENABLED=false the service runs untraced, with one
 // line on standard error that says why; no call of this package ever fails the service.
+//
+// With LOGDROP_LOGS_ENABLED=true it also sends log/slog WARN and higher records, masked, through SlogHandler:
+//
+//	slog.SetDefault(slog.New(logdrop.SlogHandler(slog.Default().Handler())))
 package logdrop
 
 import (
@@ -77,6 +81,10 @@ func Start() func() {
 	current = a
 	diagnostics.Info(fmt.Sprintf("LogDrop Go agent %s is tracing service %q (environment %q) to %s.",
 		Version, settings.Service, settings.Environment, settings.EndpointHost))
+	if a.Logs != nil {
+		logs.Store(a.Logs)
+		diagnostics.Info("LogDrop log export is on: WARN and ERROR records of log/slog (through logdrop.SlogHandler) are sent masked.")
+	}
 	return Shutdown
 }
 
@@ -92,7 +100,11 @@ func Shutdown() {
 	if a := running(); a != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		logs.Store(nil)
+		var wg sync.WaitGroup
+		wg.Go(func() { a.ShutdownLogs(0) })
 		_ = a.Provider.Shutdown(ctx)
+		wg.Wait()
 	}
 }
 
@@ -107,7 +119,17 @@ func Flush(timeout time.Duration) bool {
 		return false
 	}
 	a := running()
-	return a != nil && a.Flush(timeout)
+	if a == nil {
+		return false
+	}
+	// Log records are flushed alongside, within the same timeout; the result is the spans'.
+	var wg sync.WaitGroup
+	if a.Logs != nil {
+		wg.Go(func() { a.Logs.Flush(timeout) })
+	}
+	flushed := a.Flush(timeout)
+	wg.Wait()
+	return flushed
 }
 
 // Status holds the export counters of ExportStatus.
@@ -128,6 +150,17 @@ type Status struct {
 	ActiveSpans int64
 	// Closed is true after Shutdown.
 	Closed bool
+	// LogsEnabled is true when log export runs (LOGDROP_LOGS_ENABLED=true); the log counters are 0 otherwise.
+	LogsEnabled bool
+	// ExportedLogRecords were accepted by LogDrop.
+	ExportedLogRecords int64
+	// DroppedLogRecords were not delivered: the 200 per second limit, a full queue, a pause after HTTP 429 or 403
+	// logs-disabled, or a failed request.
+	DroppedLogRecords int64
+	// FailedLogRecords were in a request that failed (also counted in DroppedLogRecords).
+	FailedLogRecords int64
+	// PendingLogRecords wait to be sent.
+	PendingLogRecords int64
 }
 
 // ExportStatus returns the export counters.
@@ -138,7 +171,9 @@ func ExportStatus() Status {
 	}
 	s := a.Status()
 	return Status{AgentAttached: true, ExportedSpans: s.Exported, FailedSpans: s.Failed, RejectedSpans: s.Rejected,
-		PendingSpans: s.Pending, RefusedSpans: s.Refused, ActiveSpans: s.Active, Closed: s.Closed}
+		PendingSpans: s.Pending, RefusedSpans: s.Refused, ActiveSpans: s.Active, Closed: s.Closed,
+		LogsEnabled: s.LogsEnabled, ExportedLogRecords: s.LogsExported, DroppedLogRecords: s.LogsDropped,
+		FailedLogRecords: s.LogsFailed, PendingLogRecords: s.LogsPending}
 }
 
 // Errors of UpdateIngestCredential.
