@@ -1,0 +1,92 @@
+# Release (owner decision 2026-12-14: agent releases run in GitHub Actions, not on a workstation).
+#   v<version>-alpha<n>  build the demo image for linux/amd64 and push it to the dev registry only (the demo builds the
+#                        package from this commit, so it is how a version is checked on dev).
+#   v<version>           the same build, then publish: the tags logdropamqp/, logdropkafka/ and logdropredis/v<version>
+#                        on the same commit (Go modules are released by their tags), and proxy.golang.org is asked for
+#                        every module so `go get` finds them at once.
+# The tag must equal internal/agent/resource.go's Version. A stable tag is pushed only after the owner's go.
+# No tests run here (owner rule 2026-11-11): they run on a workstation before the tag.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+env:
+  DEV_REGISTRY: registry.digitalocean.com/logdrop-dev-fra1
+  MODULE: github.com/initialcodess/LogDrop-Go-Agent
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag against the package version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-alpha[0-9]+)?$ ]] || { echo "::error::tag $TAG is not v<x.y.z> or v<x.y.z>-alpha<n>"; exit 1; }
+          version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\(.*\)"/\1/p' internal/agent/resource.go)
+          [ "v$version" = "$TAG" ] || { echo "::error::tag $TAG, package $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: digitalocean/action-doctl@v2
+        with:
+          token: ${{ secrets.DO_API_TOKEN }}
+      - run: doctl registry login --expiry-seconds 3600
+      - uses: docker/setup-buildx-action@v3
+      - name: Demo image
+        id: demo
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: demo/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ env.DEV_REGISTRY }}/logdrop-go-demo:${{ steps.version.outputs.version }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+      - name: Summary
+        run: |
+          echo "### ${{ github.ref_name }}: demo \`${DEV_REGISTRY}/logdrop-go-demo@${{ steps.demo.outputs.digest }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: build
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Module tags
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for module in logdropamqp logdropkafka logdropredis; do
+            git tag "$module/$TAG" "$GITHUB_SHA"
+          done
+          git push origin logdropamqp/"$TAG" logdropkafka/"$TAG" logdropredis/"$TAG"
+      - name: Ask proxy.golang.org for the modules
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # The proxy spells capital letters as "!" + lower case.
+          encoded=$(python3 -c 'import re, sys; print(re.sub("[A-Z]", lambda m: "!" + m.group().lower(), sys.argv[1]))' "$MODULE")
+          for module in "" /logdropamqp /logdropkafka /logdropredis; do
+            for attempt in 1 2 3 4 5 6; do
+              curl -fsS "https://proxy.golang.org/$encoded$module/@v/$TAG.info" && echo && break
+              sleep 20
+            done
+          done
+          {
+            echo "### ${{ github.ref_name }} published"
+            echo "- \`go get ${MODULE}@${TAG}\` (and logdropamqp, logdropkafka, logdropredis)"
+          } >> "$GITHUB_STEP_SUMMARY"

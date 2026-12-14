@@ -37,3 +37,11 @@ proof/run.sh ../LogDrop-Devops <output dir>           # kind, the chart's inject
 
 The `go.work` workspace ties the modules together for development; a release is a git tag per module
 (`v0.1.0-alpha3`, `logdropredis/v0.1.0-alpha3`, ...). Nothing here is published or deployed by these commands.
+
+## Release (GitHub Actions)
+
+Releases run in GitHub Actions (`.github/workflows/release.yml`, owner decision 2026-12-14). Push a tag on `main` that
+equals the version in the code: `v<x.y.z>-alpha<n>` builds the demo image and pushes it to the dev registry only;
+`v<x.y.z>` does the same and then publishes (the `logdropamqp/`, `logdropkafka/` and `logdropredis/` tags on the same commit; the tag itself releases the root module). Push a stable tag only after the owner's go. No tests run in
+Actions: run them locally before the tag. Secrets live in GitHub (`release-secrets-to-github.sh` in the owner's
+`~/Projects/Logdrop` sets them).
