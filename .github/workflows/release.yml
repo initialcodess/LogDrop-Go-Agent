@@ -90,3 +90,32 @@ jobs:
             echo "### ${{ github.ref_name }} published"
             echo "- \`go get ${MODULE}@${TAG}\` (and logdropamqp, logdropkafka, logdropredis)"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Notify Slack
+        # Stable releases only; a Slack failure never fails the release (same message as the mobile SDKs).
+        if: success()
+        continue-on-error: true
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_SDK_RELEASE_WEBHOOK }}
+          TAG: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$SLACK_WEBHOOK" ]; then echo "SLACK_SDK_RELEASE_WEBHOOK not set, skipping"; exit 0; fi
+          git fetch -q --tags --unshallow origin 2>/dev/null || git fetch -q --tags origin
+          VERSION="${TAG#v}"
+          PREV=$( { git tag --merged "$TAG" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$TAG" | head -n 1; } || true)
+          SUBJECTS=$( { git log --no-merges --pretty='%s' "${PREV:+$PREV..}$TAG" \
+            | sed -E 's/ *\[skip ci\]//' \
+            | grep -vE '^release: ' \
+            | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; } || true)
+          TOTAL=$(printf '%s\n' "$SUBJECTS" | grep -c . || true)
+          CHANGES=""
+          if [ "$TOTAL" -gt 0 ]; then
+            CHANGES=$(printf '\n\n*Değişiklikler%s:*\n' "${PREV:+ ($PREV → $TAG)}")
+            CHANGES+=$'\n'$(printf '%s\n' "$SUBJECTS" | head -n 15 | sed 's/^/• /')
+            if [ "$TOTAL" -gt 15 ]; then CHANGES+=$'\n'"… ve $((TOTAL - 15)) commit daha"; fi
+          fi
+          TEXT=":package: *Go package ${VERSION}* yayınlandı
+          <https://pkg.go.dev/github.com/initialcodess/LogDrop-Go-Agent@v${VERSION}|pkg.go.dev: LogDrop-Go-Agent v${VERSION}>
+          <${RUN_URL}|GitHub Actions run>${CHANGES}"
+          jq -n --arg text "$TEXT" '{text: $text}' \
+            | curl -fsS -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK"
