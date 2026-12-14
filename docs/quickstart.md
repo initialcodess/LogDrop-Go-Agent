@@ -21,7 +21,7 @@ anything leaves the service.
 ## 1. Add the package and start it
 
 ```bash
-go get github.com/initialcodess/LogDrop-Go-Agent@v0.1.0-alpha2
+go get github.com/initialcodess/LogDrop-Go-Agent@v0.1.0-alpha3
 ```
 
 ```go
@@ -77,7 +77,7 @@ image. `kubectl -n <namespace> get pod <pod> -o jsonpath='{.metadata.annotations
 `injected`, and the service log shows:
 
 ```
-[logdrop-agent] INFO LogDrop Go agent 0.1.0-alpha2 is tracing service "orders" (environment "production") to otel.logdrop.io.
+[logdrop-agent] INFO LogDrop Go agent 0.1.0-alpha3 is tracing service "orders" (environment "production") to otel.logdrop.io.
 ```
 
 ## 3b. Outside Kubernetes
@@ -110,7 +110,63 @@ The same as the other LogDrop agents: route templates, methods, status codes, er
 systems and value-free SQL templates, Redis command names, messaging systems and destinations, service, release,
 environment and the pod and cluster identity. Never request or response headers, cookies, query strings, SQL values,
 Redis keys or values, message bodies, error messages or stack traces. Kubernetes liveness and readiness probes are not
-traced. The package sends traces only.
+traced. Without the logs switch below the package sends traces only.
+
+## Logs (off by default)
+
+The package can also send the service's `log/slog` warnings and errors to LogDrop, for backend log anomalies (counts of
+log patterns and a few masked samples; LogDrop does not store your raw logs). Turn it on with one setting and one line:
+
+```bash
+export LOGDROP_LOGS_ENABLED=true      # exactly true (any case); anything else or unset = off
+```
+
+```go
+defer logdrop.Start()()
+slog.SetDefault(slog.New(logdrop.SlogHandler(slog.Default().Handler())))   // local logging stays as it was
+```
+
+Go's HTTP server does not write its own errors through `slog`: a handler panic is recovered and logged as
+`http: panic serving <client>: <value>` with the stack to `http.Server.ErrorLog`, else to the `log` package, which
+`slog.SetDefault` turns into `INFO` records (not sent). To send them to LogDrop as `ERROR`, set `ErrorLog` after the
+`slog.SetDefault` line:
+
+```go
+server := &http.Server{
+	Addr:    ":8080",
+	Handler: logdrop.Handler(mux),
+	// net/http's own errors (recovered panics, TLS handshake failures) as ERROR records with the logger name net/http
+	ErrorLog: slog.NewLogLogger(slog.Default().With(logdrop.LoggerKey, "net/http").Handler(), slog.LevelError),
+}
+```
+
+The panic value and the stack are in the message (masked like any message); these records carry no trace ID, because
+the server logs them without the request's context.
+
+- Off (the default), `SlogHandler` returns your handler itself: nothing is added, no request is made.
+- Only `WARN`, `ERROR` and higher records (`slog.LevelError+4` and up count as fatal) are sent; every record still goes
+  to your own handler unchanged. To combine handlers yourself, `logdrop.NewSlogHandler()` is the LogDrop side alone.
+- Sent per record: the message, level, time, the logger name (`slog.With(logdrop.LoggerKey, "payments")`, else
+  `log/slog`), the trace and span ID when logged with a context inside a span (`slog.ErrorContext(ctx, ...)`), the
+  attributes (groups flattened with dots: `http.method`) and, from an attribute `err` or `error` holding an `error`,
+  `exception.type` (its Go type), `exception.message` and `exception.stacktrace` (only when the error prints one with
+  `%+v`). Same endpoint host (`/v1/logs`), ingest key and service identity as the traces.
+- Masked in the service before sending: JWTs, `Bearer`/`Basic` credentials, values of `password`, `secret`, `token`,
+  `api_key`, `authorization`, e-mail addresses, IPv4 addresses, card-like numbers and Turkish mobile numbers; an
+  attribute whose key contains password, secret, token, api key, authorization, cookie or credential is sent as
+  `<secret>`.
+- Limits: message 8 KB, stack trace 16 KB, exception message and attribute values 1 KB (cut with `…(truncated)`), 32
+  attributes per record, 200 records per second per process (the next record sent carries `logdrop.dropped_records`).
+  The limit is checked first, so a record over it costs almost nothing. Records wait in memory only (at most 2,048)
+  and are never written to disk; logging never waits for LogDrop. They are sent every 5 seconds (and when the service
+  stops), in at most 4 requests of at most 1 MB (1,000,000 bytes) before compression each; records beyond those 4 are dropped.
+- When LogDrop answers `429` (storage or rate limit) the package stops sending logs for `Retry-After` (60 s by default,
+  at most 1 hour); when logs are not enabled for the project (`403 logs-disabled`) it stops for 10 minutes. Records
+  meanwhile are dropped. When LogDrop is restarting for a moment (`503` with `credential_validation_unavailable`) the
+  records are kept in the same in-memory queue and sent again after `Retry-After` (5 s by default), then 5, 10, 20 and
+  40 s; nothing else is sent meanwhile, and after 2 minutes they are dropped. A request that fails (no answer after the
+  usual retries, or another error status) is dropped too. Every dropped record counts in `logdrop.dropped_records` on the next record sent. Traces are never affected.
+  `logdrop.ExportStatus()` counts exported, dropped, failed (also in dropped) and pending log records.
 
 ## Troubleshooting
 
@@ -121,4 +177,7 @@ traced. The package sends traces only.
 | `LogDrop ingest key is not available` | The Secret `logdrop-trace-ingest-key` is missing in that namespace |
 | `LogDrop rejected the ingest key (HTTP 401)` | The key is revoked, expired or not a traces key |
 | `LogDrop is not reachable` | Egress to the traces endpoint is blocked (network policy, proxy, DNS) |
+| `LogDrop is unavailable for a moment (HTTP 503). Log records are kept …` | LogDrop is restarting; nothing to do unless `… The kept log records were dropped.` follows (over 2 minutes) |
+| `LogDrop does not accept logs for this project (HTTP 403 logs-disabled)` | Log collection is off for the project or its package; the package retries after 10 minutes |
+| No log records arrive | `LOGDROP_LOGS_ENABLED` is not `true`, the `slog.SetDefault` line is missing, or the service logs below `WARN` |
 | A library's calls are missing | That library is not wrapped (step 2), or the call does not get the request's `ctx` |

@@ -32,6 +32,7 @@ var (
 // never its value.
 type Settings struct {
 	TracesEndpoint      string
+	LogsEndpoint        string
 	EndpointHost        string
 	InlineKey           string
 	KeyFile             string
@@ -48,6 +49,7 @@ type Settings struct {
 	Compression         string
 	CAFile              string
 	Debug               bool
+	LogsEnabled         bool
 	Kubernetes          map[string]string
 	Problems            []string
 }
@@ -78,6 +80,9 @@ func DisabledReason(env map[string]string) string {
 	return ""
 }
 
+// LogsEnabled reports LOGDROP_LOGS_ENABLED=true (case-insensitive, trimmed); anything else leaves log export off.
+func LogsEnabled(env map[string]string) bool { return lower(env["LOGDROP_LOGS_ENABLED"]) == "true" }
+
 // InKubernetes reports a pod identity from the trace injector.
 func (s *Settings) InKubernetes() bool {
 	_, ok := s.Kubernetes["k8s.pod.uid"]
@@ -97,6 +102,7 @@ func ParseSettings(env map[string]string) *Settings {
 	insecure := lower(env["LOGDROP_ALLOW_INSECURE_TRANSPORT"]) == "true"
 	if endpoint, err := core.TracesEndpoint(trimmed(env["LOGDROP_ENDPOINT"]), insecure); err == nil {
 		s.TracesEndpoint = endpoint
+		s.LogsEndpoint = strings.TrimSuffix(endpoint, "/v1/traces") + "/v1/logs"
 		if parsed, err := url.Parse(endpoint); err == nil {
 			s.EndpointHost = strings.Trim(parsed.Hostname(), "[]")
 		}
@@ -183,6 +189,7 @@ func ParseSettings(env map[string]string) *Settings {
 	}
 
 	s.Debug = lower(env["LOGDROP_DEBUG"]) == "true"
+	s.LogsEnabled = LogsEnabled(env)
 
 	k8s := s.Kubernetes
 	resourceValue(k8s, "k8s.cluster.uid", env["LOGDROP_K8S_CLUSTER_UID"])
