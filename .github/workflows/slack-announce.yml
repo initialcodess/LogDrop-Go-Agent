@@ -1,0 +1,47 @@
+name: Announce release in Slack
+
+# Manual: send the Slack release announcement for an existing stable tag, e.g. one whose announcement failed.
+# Publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Stable release tag (e.g. v0.1.0)'
+        required: true
+        type: string
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history + tags for the commit list
+
+      - name: Notify Slack
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_SDK_RELEASE_WEBHOOK }}
+          TAG: ${{ inputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then echo "::error::'$TAG' is not a stable release tag"; exit 1; fi
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then echo "::error::tag '$TAG' does not exist"; exit 1; fi
+          if [ -z "$SLACK_WEBHOOK" ]; then echo "::error::SLACK_SDK_RELEASE_WEBHOOK not set"; exit 1; fi
+          VERSION="${TAG#v}"
+          PREV=$( { git tag --merged "$TAG" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$TAG" | head -n 1; } || true)
+          SUBJECTS=$( { git log --no-merges --pretty='%s' "${PREV:+$PREV..}$TAG" \
+            | sed -E 's/ *\[skip ci\]//' \
+            | grep -vE '^release: ' \
+            | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; } || true)
+          TOTAL=$(printf '%s\n' "$SUBJECTS" | grep -c . || true)
+          CHANGES=""
+          if [ "$TOTAL" -gt 0 ]; then
+            CHANGES=$(printf '\n\n*Değişiklikler%s:*\n' "${PREV:+ ($PREV → $TAG)}")
+            CHANGES+=$'\n'$(printf '%s\n' "$SUBJECTS" | head -n 15 | sed 's/^/• /')
+            if [ "$TOTAL" -gt 15 ]; then CHANGES+=$'\n'"… ve $((TOTAL - 15)) commit daha"; fi
+          fi
+          TEXT=":package: *Go package ${VERSION}* yayınlandı
+          <https://pkg.go.dev/github.com/initialcodess/LogDrop-Go-Agent@v${VERSION}|pkg.go.dev: LogDrop-Go-Agent v${VERSION}>
+          <${RUN_URL}|GitHub Actions run>${CHANGES}"
+          jq -n --arg text "$TEXT" '{text: $text}' \
+            | curl -fsS -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK"

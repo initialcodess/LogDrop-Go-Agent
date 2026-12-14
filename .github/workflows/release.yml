@@ -100,7 +100,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$SLACK_WEBHOOK" ]; then echo "SLACK_SDK_RELEASE_WEBHOOK not set, skipping"; exit 0; fi
-          git fetch -q --tags --unshallow origin 2>/dev/null || git fetch -q --tags origin
+          # The checkout has the tag as a lightweight ref; --force lets the annotated tag and the older tags replace it.
+          git fetch -q --force --tags --unshallow origin 2>/dev/null || git fetch -q --force --tags origin || true
           VERSION="${TAG#v}"
           PREV=$( { git tag --merged "$TAG" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$TAG" | head -n 1; } || true)
           SUBJECTS=$( { git log --no-merges --pretty='%s' "${PREV:+$PREV..}$TAG" \
