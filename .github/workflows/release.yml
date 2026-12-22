@@ -96,6 +96,7 @@ jobs:
         continue-on-error: true
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_SDK_RELEASE_WEBHOOK }}
+          RELEASED_BY: ${{ github.actor }}   # who pushed the release tag
           TAG: ${{ github.ref_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -115,7 +116,14 @@ jobs:
             CHANGES+=$'\n'$(printf '%s\n' "$SUBJECTS" | head -n 15 | sed 's/^/• /')
             if [ "$TOTAL" -gt 15 ]; then CHANGES+=$'\n'"… ve $((TOTAL - 15)) commit daha"; fi
           fi
+          # Display names; a login that is not listed is shown as it is.
+          case "$RELEASED_BY" in
+            yunusinitialcode) RELEASED_BY="Yunus Dilber" ;;
+            ozgurbaykalinital) RELEASED_BY="Özgür Baykal" ;;
+            burak-initialcode) RELEASED_BY="Burak Soykal" ;;
+          esac
           TEXT=":package: *Go package ${VERSION}* yayınlandı
+          Sürümü alan: ${RELEASED_BY}
           <https://pkg.go.dev/github.com/initialcodess/LogDrop-Go-Agent@v${VERSION}|pkg.go.dev: LogDrop-Go-Agent v${VERSION}>
           <${RUN_URL}|GitHub Actions run>${CHANGES}"
           jq -n --arg text "$TEXT" '{text: $text}' \

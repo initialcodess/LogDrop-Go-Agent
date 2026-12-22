@@ -10,6 +10,10 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+  actions: read   # to look up who pushed the release tag
+
 jobs:
   announce:
     runs-on: ubuntu-latest
@@ -21,6 +25,7 @@ jobs:
       - name: Notify Slack
         env:
           SLACK_WEBHOOK: ${{ secrets.SLACK_SDK_RELEASE_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -40,7 +45,17 @@ jobs:
             CHANGES+=$'\n'$(printf '%s\n' "$SUBJECTS" | head -n 15 | sed 's/^/• /')
             if [ "$TOTAL" -gt 15 ]; then CHANGES+=$'\n'"… ve $((TOTAL - 15)) commit daha"; fi
           fi
-          TEXT=":package: *Go package ${VERSION}* yayınlandı
+          # Who pushed the release tag (not who started this announcement), from the tag's release.yml run.
+          RELEASED_BY=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release.yml/runs?event=push&branch=${TAG}" --jq '.workflow_runs[0].actor.login // empty') || RELEASED_BY=""
+          # Display names; a login that is not listed is shown as it is.
+          case "$RELEASED_BY" in
+            yunusinitialcode) RELEASED_BY="Yunus Dilber" ;;
+            ozgurbaykalinital) RELEASED_BY="Özgür Baykal" ;;
+            burak-initialcode) RELEASED_BY="Burak Soykal" ;;
+          esac
+          BY_LINE=""
+          if [ -n "$RELEASED_BY" ]; then BY_LINE=$'\n'"Sürümü alan: ${RELEASED_BY}"; fi
+          TEXT=":package: *Go package ${VERSION}* yayınlandı${BY_LINE}
           <https://pkg.go.dev/github.com/initialcodess/LogDrop-Go-Agent@v${VERSION}|pkg.go.dev: LogDrop-Go-Agent v${VERSION}>
           <${RUN_URL}|GitHub Actions run>${CHANGES}"
           jq -n --arg text "$TEXT" '{text: $text}' \
