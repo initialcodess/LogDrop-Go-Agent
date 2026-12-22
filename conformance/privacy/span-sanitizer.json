@@ -52,6 +52,26 @@
       }
     },
     {
+      "name": "SQL span exports the returned row count, never row data",
+      "limits": "mvp", "allowed": [],
+      "span": {
+        "name": "SELECT shop.orders",
+        "attributes": [
+          {"key": "db.system.name", "type": "string", "value": "postgresql"},
+          {"key": "db.response.returned_rows", "type": "long", "value": 42},
+          {"key": "db.response.body", "type": "string", "value": "private row"},
+          {"key": "db.response.rows", "type": "stringArray", "value": ["private row"]}
+        ]
+      },
+      "expected": {
+        "name": "SELECT shop.orders",
+        "attributes": {"db.system.name": "postgresql", "db.response.returned_rows": 42},
+        "status": {"code": "UNSET", "description": ""},
+        "events": [],
+        "links": []
+      }
+    },
+    {
       "name": "db.query.text wins over db.statement and db.system.name over db.system",
       "limits": "mvp", "allowed": [],
       "span": {

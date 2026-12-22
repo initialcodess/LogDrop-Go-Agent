@@ -1,6 +1,7 @@
 // Package logdropsql traces database/sql for LogDrop: use Open instead of sql.Open (or OpenDB instead of
 // sql.OpenDB). Every query becomes a span with the database system, the server and a value-free template of the
-// statement; the values in the statement never leave the service.
+// statement; the values in the statement never leave the service. A query's span also tells how many rows the service
+// read, never what was in them.
 //
 //	db, err := logdropsql.Open("pgx", os.Getenv("DATABASE_URL"))
 package logdropsql
@@ -101,6 +102,7 @@ func otelOptions(c config) []otelsql.Option {
 		attributes = append(attributes, attribute.String("db.namespace", c.name))
 	}
 	return []otelsql.Option{
+		otelsql.WithTracerProvider(provider()),
 		otelsql.WithAttributes(attributes...),
 		otelsql.WithSpanNameFormatter(spanName),
 		otelsql.WithSpanOptions(otelsql.SpanOptions{
@@ -131,11 +133,11 @@ func configure(driverName, dsn string, options []Option) config {
 
 // Open opens a database like sql.Open, with tracing.
 func Open(driverName, dataSourceName string, options ...Option) (*sql.DB, error) {
-	return otelsql.Open(driverName, dataSourceName, otelOptions(configure(driverName, dataSourceName, options))...)
+	return open(driverName, dataSourceName, otelOptions(configure(driverName, dataSourceName, options)))
 }
 
 // OpenDB opens a database from a connector like sql.OpenDB, with tracing. driverName names the driver for the
 // database system ("pgx", "mysql"); use WithServer for the host and port.
 func OpenDB(connector driver.Connector, driverName string, options ...Option) *sql.DB {
-	return otelsql.OpenDB(connector, otelOptions(configure(driverName, "", options))...)
+	return openDB(connector, otelOptions(configure(driverName, "", options)))
 }
