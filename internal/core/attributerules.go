@@ -25,7 +25,7 @@ var standard = set(
 	"url.template", "server.address", "server.port", "net.peer.name", "net.peer.port", "peer.service",
 	"network.protocol.name", "network.protocol.version",
 	"db.system", "db.system.name", "db.namespace", "db.name", "db.operation", "db.operation.name",
-	"db.query.summary", "db.collection.name",
+	"db.query.summary", "db.collection.name", "db.response.returned_rows",
 	"rpc.system", "rpc.service", "rpc.method", "rpc.grpc.status_code",
 	"messaging.system", "messaging.operation", "messaging.operation.name", "messaging.operation.type",
 	"messaging.destination.name", "messaging.destination.template", "messaging.destination.temporary",
