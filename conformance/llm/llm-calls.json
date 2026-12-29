@@ -1,0 +1,1620 @@
+{
+ "description": "Calls to language models: what every agent reads from a request and its answer. attributes go on the span; content is the text (LOGDROP_LLM_CONTENT_ENABLED=true) after masking and cutting, each value parsed from its JSON, and never on the span. Google's bodies are in wire form (camelCase).",
+ "limits": {
+  "gen_ai.input.messages": 65536,
+  "gen_ai.output.messages": 32768,
+  "gen_ai.system_instructions": 16384,
+  "gen_ai.tool.definitions": 16384,
+  "gen_ai.tool.call.arguments": 16384,
+  "gen_ai.tool.call.result": 32768,
+  "text": 16384,
+  "messages": 200,
+  "items": 100,
+  "depth": 8
+ },
+ "endpoints": [
+  {
+   "url": "https://api.openai.com/v1/chat/completions",
+   "operation": "chat",
+   "provider": "openai"
+  },
+  {
+   "url": "https://api.openai.com/v1/responses",
+   "operation": "chat",
+   "provider": "openai"
+  },
+  {
+   "url": "https://api.openai.com/v1/embeddings",
+   "operation": "embeddings",
+   "provider": "openai"
+  },
+  {
+   "url": "https://api.openai.com/v1/completions",
+   "operation": "text_completion",
+   "provider": "openai"
+  },
+  {
+   "url": "https://acme.openai.azure.com/openai/deployments/gpt/chat/completions?api-version=2024-10-21",
+   "operation": "chat",
+   "provider": "azure.ai.openai"
+  },
+  {
+   "url": "https://api.groq.com/openai/v1/chat/completions",
+   "operation": "chat",
+   "provider": "groq"
+  },
+  {
+   "url": "https://openrouter.ai/api/v1/chat/completions",
+   "operation": "chat",
+   "provider": "openrouter"
+  },
+  {
+   "url": "https://api.deepseek.com/chat/completions",
+   "operation": "chat",
+   "provider": "deepseek"
+  },
+  {
+   "url": "https://api.mistral.ai/v1/chat/completions",
+   "operation": "chat",
+   "provider": "mistral_ai"
+  },
+  {
+   "url": "http://10.0.0.7:8000/v1/chat/completions",
+   "operation": "chat",
+   "provider": "openai_compatible"
+  },
+  {
+   "url": "https://api.anthropic.com/v1/messages",
+   "operation": "chat",
+   "provider": "anthropic"
+  },
+  {
+   "url": "https://api.anthropic.com/v1/messages/count_tokens",
+   "operation": null,
+   "provider": null
+  },
+  {
+   "url": "https://api.anthropic.com/v1/messages/batches",
+   "operation": null,
+   "provider": null
+  },
+  {
+   "url": "https://api.openai.com/v1/files",
+   "operation": null,
+   "provider": null
+  },
+  {
+   "url": "https://api.openai.com/v1/responses/resp_1",
+   "operation": null,
+   "provider": null
+  },
+  {
+   "url": "https://notgroq.com.evil.example/v1/chat/completions",
+   "operation": "chat",
+   "provider": "openai_compatible"
+  }
+ ],
+ "calls": [
+  {
+   "name": "OpenAI chat with a tool round",
+   "protocol": "openai",
+   "operation": "chat",
+   "request": {
+    "model": "gpt-4.1-mini",
+    "messages": [
+     {
+      "role": "developer",
+      "content": "Be kind"
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "Look"
+       },
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "data:image/png;base64,AAAA"
+        }
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "t1",
+        "type": "function",
+        "function": {
+         "name": "get_balance",
+         "arguments": "{\"id\":1}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "t1",
+      "content": "42"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_balance",
+       "description": "Reads a balance",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "integer"
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "response": {
+    "id": "c1",
+    "object": "chat.completion",
+    "model": "gpt-4.1-mini-2025-04-14",
+    "choices": [
+     {
+      "index": 0,
+      "finish_reason": "stop",
+      "message": {
+       "role": "assistant",
+       "content": "It is 42."
+      }
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 120,
+     "completion_tokens": 30,
+     "total_tokens": 150,
+     "prompt_tokens_details": {
+      "cached_tokens": 100
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 12
+     }
+    }
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "gpt-4.1-mini-2025-04-14",
+     "gen_ai.usage.input_tokens": 120,
+     "gen_ai.usage.output_tokens": 30,
+     "gen_ai.usage.cache_read.input_tokens": 100,
+     "gen_ai.usage.reasoning.output_tokens": 12
+    },
+    "content": {
+     "gen_ai.tool.definitions": [
+      {
+       "name": "get_balance",
+       "description": "Reads a balance",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "integer"
+         }
+        }
+       }
+      }
+     ],
+     "gen_ai.input.messages": [
+      {
+       "role": "system",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Be kind"
+        }
+       ]
+      },
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Look"
+        },
+        {
+         "type": "blob",
+         "modality": "image"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "tool_call",
+         "id": "t1",
+         "name": "get_balance",
+         "arguments": {
+          "id": 1
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "parts": [
+        {
+         "type": "tool_call_response",
+         "id": "t1",
+         "response": "42"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "It is 42."
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "OpenAI chat stream with usage and a tool call in pieces",
+   "protocol": "openai",
+   "operation": "chat",
+   "request": {
+    "model": "gpt-4.1-mini",
+    "stream": true,
+    "stream_options": {
+     "include_usage": true
+    },
+    "messages": [
+     {
+      "role": "user",
+      "content": "Balance?"
+     }
+    ]
+   },
+   "events": [
+    {
+     "model": "gpt-4.1-mini-2025-04-14",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "role": "assistant",
+        "content": "Let me "
+       }
+      }
+     ],
+     "usage": null
+    },
+    {
+     "model": "gpt-4.1-mini-2025-04-14",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": "look."
+       }
+      }
+     ],
+     "usage": null
+    },
+    {
+     "model": "gpt-4.1-mini-2025-04-14",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "id": "t1",
+          "type": "function",
+          "function": {
+           "name": "get_balance",
+           "arguments": "{\"id\""
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "usage": null
+    },
+    {
+     "model": "gpt-4.1-mini-2025-04-14",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "tool_calls": [
+         {
+          "index": 0,
+          "function": {
+           "arguments": ":1}"
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "usage": null
+    },
+    {
+     "model": "gpt-4.1-mini-2025-04-14",
+     "choices": [],
+     "usage": {
+      "prompt_tokens": 9,
+      "completion_tokens": 7
+     }
+    }
+   ],
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "gpt-4.1-mini-2025-04-14",
+     "gen_ai.usage.input_tokens": 9,
+     "gen_ai.usage.output_tokens": 7
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Balance?"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Let me look."
+        },
+        {
+         "type": "tool_call",
+         "id": "t1",
+         "name": "get_balance",
+         "arguments": {
+          "id": 1
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "OpenAI chat stream without usage has no token counts",
+   "protocol": "openai",
+   "operation": "chat",
+   "request": {
+    "model": "gpt-4.1-mini",
+    "stream": true,
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "events": [
+    {
+     "model": "gpt-4.1-mini",
+     "choices": [
+      {
+       "index": 0,
+       "delta": {
+        "content": "Hello"
+       }
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "gpt-4.1-mini"
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Hi"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Hello"
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "compatible server with reasoning (vLLM, DeepSeek)",
+   "protocol": "openai",
+   "operation": "chat",
+   "request": {
+    "model": "Qwen/Qwen3-32B",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     }
+    ]
+   },
+   "response": {
+    "model": "Qwen/Qwen3-32B",
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "reasoning_content": "Greet back.",
+       "content": "Hello"
+      }
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 5,
+     "completion_tokens": 11
+    }
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "Qwen/Qwen3-32B",
+     "gen_ai.usage.input_tokens": 5,
+     "gen_ai.usage.output_tokens": 11
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Hi"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "reasoning",
+         "content": "Greet back."
+        },
+        {
+         "type": "text",
+         "content": "Hello"
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "OpenAI responses with tools and reasoning",
+   "protocol": "openai",
+   "operation": "chat",
+   "request": {
+    "model": "gpt-5",
+    "instructions": "Be kind",
+    "input": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Balance?"
+       }
+      ]
+     },
+     {
+      "type": "function_call",
+      "call_id": "t1",
+      "name": "get_balance",
+      "arguments": "{\"id\":1}"
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "t1",
+      "output": "42"
+     }
+    ],
+    "tools": [
+     {
+      "type": "function",
+      "name": "get_balance",
+      "description": "Reads a balance",
+      "parameters": {
+       "type": "object"
+      }
+     },
+     {
+      "type": "web_search"
+     }
+    ]
+   },
+   "response": {
+    "object": "response",
+    "model": "gpt-5-2025-08-07",
+    "output": [
+     {
+      "type": "reasoning",
+      "summary": [
+       {
+        "type": "summary_text",
+        "text": "Easy."
+       }
+      ]
+     },
+     {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "It is 42."
+       }
+      ]
+     }
+    ],
+    "usage": {
+     "input_tokens": 50,
+     "input_tokens_details": {
+      "cached_tokens": 10
+     },
+     "output_tokens": 20,
+     "output_tokens_details": {
+      "reasoning_tokens": 8
+     }
+    }
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "gpt-5-2025-08-07",
+     "gen_ai.usage.input_tokens": 50,
+     "gen_ai.usage.output_tokens": 20,
+     "gen_ai.usage.cache_read.input_tokens": 10,
+     "gen_ai.usage.reasoning.output_tokens": 8
+    },
+    "content": {
+     "gen_ai.system_instructions": [
+      {
+       "type": "text",
+       "content": "Be kind"
+      }
+     ],
+     "gen_ai.tool.definitions": [
+      {
+       "name": "get_balance",
+       "description": "Reads a balance",
+       "parameters": {
+        "type": "object"
+       }
+      },
+      {
+       "name": "web_search",
+       "description": null,
+       "parameters": null
+      }
+     ],
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Balance?"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "tool_call",
+         "id": "t1",
+         "name": "get_balance",
+         "arguments": {
+          "id": 1
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "parts": [
+        {
+         "type": "tool_call_response",
+         "id": "t1",
+         "response": "42"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "reasoning",
+         "content": "Easy."
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "It is 42."
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "OpenAI responses stream takes the last event",
+   "protocol": "openai",
+   "operation": "chat",
+   "request": {
+    "model": "gpt-5",
+    "input": "Hi",
+    "stream": true
+   },
+   "events": [
+    {
+     "type": "response.created",
+     "response": {
+      "object": "response",
+      "model": "gpt-5-2025-08-07",
+      "output": [],
+      "usage": null
+     }
+    },
+    {
+     "type": "response.output_text.delta",
+     "delta": "Hel"
+    },
+    {
+     "type": "response.completed",
+     "response": {
+      "object": "response",
+      "model": "gpt-5-2025-08-07",
+      "output": [
+       {
+        "type": "message",
+        "role": "assistant",
+        "content": [
+         {
+          "type": "output_text",
+          "text": "Hello"
+         }
+        ]
+       }
+      ],
+      "usage": {
+       "input_tokens": 3,
+       "output_tokens": 2
+      }
+     }
+    }
+   ],
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "gpt-5-2025-08-07",
+     "gen_ai.usage.input_tokens": 3,
+     "gen_ai.usage.output_tokens": 2
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Hi"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Hello"
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "OpenAI embeddings",
+   "protocol": "openai",
+   "operation": "embeddings",
+   "request": {
+    "model": "text-embedding-3-small",
+    "input": [
+     "a",
+     "b"
+    ]
+   },
+   "response": {
+    "object": "list",
+    "model": "text-embedding-3-small",
+    "data": [
+     {
+      "index": 0,
+      "embedding": [
+       0.5
+      ]
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 2,
+     "total_tokens": 2
+    }
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "text-embedding-3-small",
+     "gen_ai.usage.input_tokens": 2
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "a"
+        },
+        {
+         "type": "text",
+         "content": "b"
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "old OpenAI completion",
+   "protocol": "openai",
+   "operation": "text_completion",
+   "request": {
+    "model": "davinci-002",
+    "prompt": "Once"
+   },
+   "response": {
+    "model": "davinci-002",
+    "choices": [
+     {
+      "index": 0,
+      "text": " upon a time"
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 1,
+     "completion_tokens": 3
+    }
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "davinci-002",
+     "gen_ai.usage.input_tokens": 1,
+     "gen_ai.usage.output_tokens": 3
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Once"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": " upon a time"
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "Anthropic message with thinking, cache and tools",
+   "protocol": "anthropic",
+   "operation": "chat",
+   "request": {
+    "model": "claude-sonnet-5-6",
+    "max_tokens": 100,
+    "system": [
+     {
+      "type": "text",
+      "text": "Be kind"
+     }
+    ],
+    "messages": [
+     {
+      "role": "user",
+      "content": "Balance?"
+     },
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "Use the tool",
+        "signature": "s"
+       },
+       {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "get_balance",
+        "input": {
+         "id": 1
+        }
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "content": [
+         {
+          "type": "text",
+          "text": "42"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "tools": [
+     {
+      "name": "get_balance",
+      "description": "Reads a balance",
+      "input_schema": {
+       "type": "object"
+      }
+     }
+    ]
+   },
+   "response": {
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-sonnet-5-6",
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 42."
+     }
+    ],
+    "usage": {
+     "input_tokens": 10,
+     "cache_read_input_tokens": 200,
+     "cache_creation_input_tokens": 30,
+     "output_tokens": 15
+    }
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "claude-sonnet-5-6",
+     "gen_ai.usage.input_tokens": 240,
+     "gen_ai.usage.output_tokens": 15,
+     "gen_ai.usage.cache_read.input_tokens": 200,
+     "gen_ai.usage.cache_creation.input_tokens": 30
+    },
+    "content": {
+     "gen_ai.system_instructions": [
+      {
+       "type": "text",
+       "content": "Be kind"
+      }
+     ],
+     "gen_ai.tool.definitions": [
+      {
+       "name": "get_balance",
+       "description": "Reads a balance",
+       "parameters": {
+        "type": "object"
+       }
+      }
+     ],
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Balance?"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "reasoning",
+         "content": "Use the tool"
+        },
+        {
+         "type": "tool_call",
+         "id": "t1",
+         "name": "get_balance",
+         "arguments": {
+          "id": 1
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "parts": [
+        {
+         "type": "tool_call_response",
+         "id": "t1",
+         "response": "42"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "It is 42."
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "Anthropic stream",
+   "protocol": "anthropic",
+   "operation": "chat",
+   "request": {
+    "model": "claude-sonnet-5-6",
+    "stream": true,
+    "messages": [
+     {
+      "role": "user",
+      "content": "Balance?"
+     }
+    ]
+   },
+   "events": [
+    {
+     "type": "message_start",
+     "message": {
+      "type": "message",
+      "role": "assistant",
+      "model": "claude-sonnet-5-6",
+      "content": [],
+      "usage": {
+       "input_tokens": 10,
+       "cache_read_input_tokens": 200,
+       "cache_creation_input_tokens": 0,
+       "output_tokens": 1
+      }
+     }
+    },
+    {
+     "type": "content_block_start",
+     "index": 0,
+     "content_block": {
+      "type": "thinking",
+      "thinking": "",
+      "signature": ""
+     }
+    },
+    {
+     "type": "content_block_delta",
+     "index": 0,
+     "delta": {
+      "type": "thinking_delta",
+      "thinking": "Use the tool"
+     }
+    },
+    {
+     "type": "content_block_stop",
+     "index": 0
+    },
+    {
+     "type": "content_block_start",
+     "index": 1,
+     "content_block": {
+      "type": "text",
+      "text": ""
+     }
+    },
+    {
+     "type": "content_block_delta",
+     "index": 1,
+     "delta": {
+      "type": "text_delta",
+      "text": "Let me "
+     }
+    },
+    {
+     "type": "ping"
+    },
+    {
+     "type": "content_block_delta",
+     "index": 1,
+     "delta": {
+      "type": "text_delta",
+      "text": "look."
+     }
+    },
+    {
+     "type": "content_block_start",
+     "index": 2,
+     "content_block": {
+      "type": "tool_use",
+      "id": "t1",
+      "name": "get_balance",
+      "input": {}
+     }
+    },
+    {
+     "type": "content_block_delta",
+     "index": 2,
+     "delta": {
+      "type": "input_json_delta",
+      "partial_json": "{\"id\""
+     }
+    },
+    {
+     "type": "content_block_delta",
+     "index": 2,
+     "delta": {
+      "type": "input_json_delta",
+      "partial_json": ":1}"
+     }
+    },
+    {
+     "type": "message_delta",
+     "delta": {
+      "stop_reason": "tool_use"
+     },
+     "usage": {
+      "output_tokens": 25
+     }
+    },
+    {
+     "type": "message_stop"
+    }
+   ],
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "claude-sonnet-5-6",
+     "gen_ai.usage.input_tokens": 210,
+     "gen_ai.usage.output_tokens": 25,
+     "gen_ai.usage.cache_read.input_tokens": 200,
+     "gen_ai.usage.cache_creation.input_tokens": 0
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Balance?"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "reasoning",
+         "content": "Use the tool"
+        },
+        {
+         "type": "text",
+         "content": "Let me look."
+        },
+        {
+         "type": "tool_call",
+         "id": "t1",
+         "name": "get_balance",
+         "arguments": {
+          "id": 1
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "Google generate content with a tool round",
+   "protocol": "google",
+   "operation": "generate_content",
+   "request": {
+    "contents": [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "text": "Look"
+       },
+       {
+        "inlineData": {
+         "mimeType": "image/png",
+         "data": "AAAA"
+        }
+       }
+      ]
+     },
+     {
+      "role": "model",
+      "parts": [
+       {
+        "functionCall": {
+         "name": "get_balance",
+         "args": {
+          "id": 1
+         }
+        }
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "parts": [
+       {
+        "functionResponse": {
+         "name": "get_balance",
+         "response": {
+          "balance": 42
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "systemInstruction": {
+     "parts": [
+      {
+       "text": "Be kind"
+      }
+     ]
+    },
+    "tools": [
+     {
+      "functionDeclarations": [
+       {
+        "name": "get_balance",
+        "description": "Reads a balance",
+        "parameters": {
+         "type": "OBJECT"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "response": {
+    "modelVersion": "gemini-2.5-flash",
+    "candidates": [
+     {
+      "index": 0,
+      "content": {
+       "role": "model",
+       "parts": [
+        {
+         "text": "Easy.",
+         "thought": true
+        },
+        {
+         "text": "It is 42."
+        }
+       ]
+      }
+     }
+    ],
+    "usageMetadata": {
+     "promptTokenCount": 20,
+     "toolUsePromptTokenCount": 4,
+     "cachedContentTokenCount": 5,
+     "candidatesTokenCount": 6,
+     "thoughtsTokenCount": 3
+    }
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "gemini-2.5-flash",
+     "gen_ai.usage.input_tokens": 24,
+     "gen_ai.usage.output_tokens": 9,
+     "gen_ai.usage.cache_read.input_tokens": 5,
+     "gen_ai.usage.reasoning.output_tokens": 3
+    },
+    "content": {
+     "gen_ai.system_instructions": [
+      {
+       "type": "text",
+       "content": "Be kind"
+      }
+     ],
+     "gen_ai.tool.definitions": [
+      {
+       "name": "get_balance",
+       "description": "Reads a balance",
+       "parameters": {
+        "type": "OBJECT"
+       }
+      }
+     ],
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Look"
+        },
+        {
+         "type": "blob",
+         "modality": "image"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "tool_call",
+         "id": null,
+         "name": "get_balance",
+         "arguments": {
+          "id": 1
+         }
+        }
+       ]
+      },
+      {
+       "role": "tool",
+       "parts": [
+        {
+         "type": "tool_call_response",
+         "id": "get_balance",
+         "response": {
+          "balance": 42
+         }
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "reasoning",
+         "content": "Easy."
+        },
+        {
+         "type": "text",
+         "content": "It is 42."
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "Google stream: each event repeats the counts so far",
+   "protocol": "google",
+   "operation": "generate_content",
+   "request": {
+    "contents": [
+     {
+      "role": "user",
+      "parts": [
+       {
+        "text": "Hi"
+       }
+      ]
+     }
+    ]
+   },
+   "events": [
+    {
+     "modelVersion": "gemini-2.5-flash",
+     "candidates": [
+      {
+       "index": 0,
+       "content": {
+        "role": "model",
+        "parts": [
+         {
+          "text": "Hel"
+         }
+        ]
+       }
+      }
+     ],
+     "usageMetadata": {
+      "promptTokenCount": 2,
+      "candidatesTokenCount": 1
+     }
+    },
+    {
+     "modelVersion": "gemini-2.5-flash",
+     "candidates": [
+      {
+       "index": 0,
+       "content": {
+        "role": "model",
+        "parts": [
+         {
+          "text": "lo"
+         }
+        ]
+       }
+      }
+     ],
+     "usageMetadata": {
+      "promptTokenCount": 2,
+      "candidatesTokenCount": 2
+     }
+    }
+   ],
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "gemini-2.5-flash",
+     "gen_ai.usage.input_tokens": 2,
+     "gen_ai.usage.output_tokens": 2
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Hi"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Hello"
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "everything readable is masked",
+   "protocol": "openai",
+   "operation": "chat",
+   "request": {
+    "model": "gpt-4.1-mini",
+    "messages": [
+     {
+      "role": "user",
+      "content": "I am ada@example.com, card 4111 1111 1111 1111, call 0532 123 45 67"
+     },
+     {
+      "role": "assistant",
+      "tool_calls": [
+       {
+        "id": "t1",
+        "type": "function",
+        "function": {
+         "name": "send",
+         "arguments": "{\"password\":\"hunter2\",\"pin_token\":123456,\"card\":4111111111111111,\"nested\":[{\"to\":\"ada@example.com\"}],\"ok\":true,\"amount\":12.5}"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "response": {
+    "model": "gpt-4.1-mini",
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": "Sent to ada@example.com with Bearer abcdefghijkl"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "gpt-4.1-mini"
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "I am <email>, card <card>, call <phone>"
+        }
+       ]
+      },
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "tool_call",
+         "id": "t1",
+         "name": "send",
+         "arguments": {
+          "password": "<secret>",
+          "pin_token": "<secret>",
+          "card": "<card>",
+          "nested": [
+           {
+            "to": "<email>"
+           }
+          ],
+          "ok": true,
+          "amount": 12.5
+         }
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "Sent to <email> with Bearer <secret>"
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": false
+   }
+  },
+  {
+   "name": "a long text is cut and marked",
+   "protocol": "openai",
+   "operation": "chat",
+   "request": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş"
+     }
+    ]
+   },
+   "response": {
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "message": {
+       "role": "assistant",
+       "content": "ok"
+      }
+     }
+    ]
+   },
+   "expected": {
+    "attributes": {
+     "gen_ai.response.model": "m"
+    },
+    "content": {
+     "gen_ai.input.messages": [
+      {
+       "role": "user",
+       "parts": [
+        {
+         "type": "text",
+         "content": "şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş…(truncated)"
+        }
+       ]
+      }
+     ],
+     "gen_ai.output.messages": [
+      {
+       "role": "assistant",
+       "parts": [
+        {
+         "type": "text",
+         "content": "ok"
+        }
+       ]
+      }
+     ]
+    },
+    "truncated": true
+   }
+  }
+ ]
+}

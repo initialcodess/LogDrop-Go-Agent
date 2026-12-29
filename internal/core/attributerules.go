@@ -34,6 +34,17 @@ var standard = set(
 	"exception.type", "error.type",
 )
 
+// genAI holds the keys of LLM calls (LogDrop-Backend-Spring docs/architecture/llm-monitoring.md): names, opaque
+// conversation and user ids and token counts, never prompts, answers or tool data. An exact list that wins over the blocked word
+// "token".
+var genAI = set(
+	"gen_ai.operation.name", "gen_ai.provider.name", "gen_ai.system", "gen_ai.request.model", "gen_ai.response.model",
+	"gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.cache_read.input_tokens",
+	"gen_ai.usage.cache_creation.input_tokens", "gen_ai.usage.cache_write.input_tokens",
+	"gen_ai.usage.reasoning.output_tokens",
+	"gen_ai.tool.name", "gen_ai.agent.name", "gen_ai.conversation.id", "logdrop.llm.user_id",
+)
+
 func set(values ...string) map[string]struct{} {
 	m := make(map[string]struct{}, len(values))
 	for _, v := range values {
@@ -44,6 +55,9 @@ func set(values ...string) map[string]struct{} {
 
 // IsBlocked reports keys that are never exported, even when a customer allowlists them.
 func IsBlocked(key string) bool {
+	if isGenAI(key) {
+		return false
+	}
 	lower := strings.ToLower(key)
 	for _, word := range secretWords {
 		if strings.Contains(lower, word) {
@@ -59,6 +73,11 @@ func IsBlocked(key string) bool {
 	return found
 }
 
+func isGenAI(key string) bool {
+	_, found := genAI[key]
+	return found
+}
+
 // IsStandard reports the standard keys.
 func IsStandard(key string) bool {
 	_, found := standard[key]
@@ -70,17 +89,20 @@ func IsExportable(key string, allowed map[string]struct{}) bool {
 	if IsBlocked(key) {
 		return false
 	}
-	if IsStandard(key) {
+	if IsStandard(key) || isGenAI(key) {
 		return true
 	}
 	_, found := allowed[key]
 	return found
 }
 
-// IsCustomAllowed reports custom API attributes: only explicitly allowed keys, never blocked ones.
+// IsCustomAllowed reports custom API attributes: explicitly allowed keys and the LLM keys, never blocked ones.
 func IsCustomAllowed(key string, allowed map[string]struct{}) bool {
 	if IsBlocked(key) {
 		return false
+	}
+	if isGenAI(key) {
+		return true
 	}
 	_, found := allowed[key]
 	return found

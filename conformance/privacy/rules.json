@@ -306,6 +306,166 @@
       "allowed": [],
       "exportable": false,
       "customAllowed": false
+    },
+    {
+      "key": "gen_ai.operation.name",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.provider.name",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.system",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.request.model",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.response.model",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.usage.input_tokens",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.usage.output_tokens",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.usage.cache_read.input_tokens",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.usage.cache_creation.input_tokens",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.usage.cache_write.input_tokens",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.usage.reasoning.output_tokens",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.tool.name",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.agent.name",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.conversation.id",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "logdrop.llm.user_id",
+      "allowed": [],
+      "exportable": true,
+      "customAllowed": true
+    },
+    {
+      "key": "gen_ai.input.messages",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.output.messages",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.system_instructions",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.prompt",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.completion",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.tool.call.arguments",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.tool.call.result",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.tool.definitions",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "GEN_AI.USAGE.INPUT_TOKENS",
+      "allowed": [],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.access_token",
+      "allowed": [
+        "gen_ai.access_token"
+      ],
+      "exportable": false,
+      "customAllowed": false
+    },
+    {
+      "key": "gen_ai.usage.input_tokens.secret",
+      "allowed": [
+        "gen_ai.usage.input_tokens.secret"
+      ],
+      "exportable": false,
+      "customAllowed": false
     }
   ],
   "sqlSystems": {

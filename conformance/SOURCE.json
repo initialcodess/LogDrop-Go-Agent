@@ -1,9 +1,25 @@
 {
   "source": "LogDrop-Java-Agent/conformance/privacy",
-  "commit": "1cff4d5",
+  "commit": "e6c46d1",
   "files": {
-    "rules.json": "b91979c4db721e2482929b901e17459907de5dd4c0ab11fbdc76f2dfb03e08ee",
-    "span-sanitizer.json": "dde68077e6fd3f7665ea6950d463a335fa99995d5332be6e5546c6bf1f397d47",
+    "rules.json": "eb59e7b505230997674b55ec47d0ec9149cd29fa73ab8e50c99cef79356de2ca",
+    "span-sanitizer.json": "393b9c0a82f5a206b582f4c11a7bcb12de7de6a691b8e6e4d4d3a229981f7356",
     "sql-normalizer.json": "b21cc70f029c4fc493b4846ca46fcb9110e4ebe2e857c250fbda1f8abc8fb17f"
+  },
+  "logs": {
+    "source": "LogDrop-Java-Agent/conformance/logs",
+    "commit": "e6c46d1",
+    "files": {
+      "log-export.json": "e6e26db18a826487b96435f071d623520fff30b4046e42da4672743a075396a5",
+      "log-privacy.json": "9822a4f35a5d11a5b413589d4e6931714701ecbbedc9720508423a98456ca599",
+      "reference.py": "9409f4200965a9fd9ddf242521dccda6f3ea92378ee7038eb599fafe801d9944"
+    }
+  },
+  "llm": {
+    "source": "LogDrop-Java-Agent/conformance/llm",
+    "commit": "e6c46d1",
+    "files": {
+      "llm-calls.json": "78da28a7a4ace47403a32b8b2a0031e53efe30c29ad0cfcc4f7b9719df7ccf54"
+    }
   }
 }
