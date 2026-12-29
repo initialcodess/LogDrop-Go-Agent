@@ -47,6 +47,7 @@ Without the settings the service runs untraced, with one line on standard error;
 | Echo v4 / v5 | `e.Use(echootel.NewMiddleware("orders"))` (`github.com/labstack/echo-otel/v4` or `/v5`) |
 | gorilla/mux | `router.Use(otelmux.Middleware("orders"))` (`go.opentelemetry.io/contrib/instrumentation/github.com/gorilla/mux/otelmux`) |
 | Outgoing HTTP | `client := logdrop.HTTPClient()` or `Transport: logdrop.Transport(nil)` |
+| OpenAI, Anthropic, Google GenAI | `logdropllm.HTTPClient()` as their HTTP client, see [LLM calls](#llm-calls) |
 | gRPC | server `grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler()))`, client `grpc.WithStatsHandler(otelgrpc.NewClientHandler())` |
 | `database/sql` | `logdropsql.Open("pgx", dsn)` instead of `sql.Open` |
 | pgx | `config.ConnConfig.Tracer = otelpgx.NewTracer()` (`github.com/exaring/otelpgx`; queries inside a request or custom span) |
@@ -104,13 +105,74 @@ err := logdrop.InSpan(ctx, "checkout.pay", func(ctx context.Context, span *logdr
 
 `logdrop.Flush(timeout)`, `ExportStatus()` and `UpdateIngestCredential(key)` are available too.
 
+## LLM calls
+
+Give the client library the HTTP client of `logdropllm`. Every model call then has the provider, the model, the token
+counts, the duration and the failure.
+
+```go
+import "github.com/initialcodess/LogDrop-Go-Agent/logdropllm"
+
+openai.NewClient(option.WithHTTPClient(logdropllm.HTTPClient()))                       // openai-go
+anthropic.NewClient(option.WithHTTPClient(logdropllm.HTTPClient()))                    // anthropic-sdk-go
+genai.NewClient(ctx, &genai.ClientConfig{HTTPClient: logdropllm.HTTPClient()})         // google.golang.org/genai
+```
+
+It works the same for every server with an OpenAI-compatible API (vLLM, Ollama, OpenRouter), and for libraries that take
+an HTTP client, such as langchaingo (`openai.WithHTTPClient`). If you have your own transport, use
+`logdropllm.Transport(own)`.
+
+- **Token counts of OpenAI chat streams:** OpenAI sends them only when you ask:
+  `params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)}`.
+- **Retries:** each attempt is a call of its own; failed attempts have no tokens. Anthropic's library reports one call.
+- **Anthropic's library and Google's ADK** trace themselves, so their calls are recorded without this line. ADK also
+  reports its agents, tools and conversations. The line is still needed for the text of their calls. A call is never
+  counted twice.
+- **Vertex AI:** genai leaves the sign-in to your HTTP client. Call `config.UseDefaultCredentials()` before
+  `genai.NewClient`.
+- **Not covered:** Amazon Bedrock's own client and Genkit.
+
+### Conversations, users, agents and tools
+
+An HTTP call cannot tell these, so name them. Pass the returned `ctx` on to your model calls.
+
+```go
+ctx = logdropllm.WithConversation(ctx, conversationID)
+ctx = logdropllm.WithUser(ctx, userID)           // the user id your app gives the LogDrop SDK
+
+ctx, agent := logdropllm.StartAgent(ctx, "support")
+defer agent.End()
+
+balance, err := logdropllm.RunTool(ctx, "get_balance", args, func(ctx context.Context) (Balance, error) {
+	return bank.Balance(ctx, args.Account)
+})
+```
+
+`StartTool(ctx, name)` with `End()` does the same without a function; add `Arguments(v)`, `Result(v)` and
+`RecordError(err)` as needed. Use opaque ids of at most 128 characters, never names, e-mail addresses or phone numbers.
+
+### Prompts and answers (off by default)
+
+```bash
+export LOGDROP_LLM_CONTENT_ENABLED=true      # exactly true (any case); anything else or unset = off
+```
+
+Also turn it on for the project in the panel. The prompts, answers, tool definitions, tool arguments and results are then
+sent to `/v1/llm-content`, masked in the service with the same rules as logs, never inside a trace. Images and files are
+not sent. Long texts are cut: 64 KB of input (the newest messages stay), 32 KB of output, 16 KB for one text. At most
+256 texts wait in memory. If the project does not accept them (`403 llm-content-disabled`), the package stops for 10
+minutes and does not read any text meanwhile.
+
+The request is read from the copy the client library keeps for retries, the answer only as your code reads it. Nothing is
+changed or delayed.
+
 ## What LogDrop records
 
 The same as the other LogDrop agents: route templates, methods, status codes, error types (`*fs.PathError`), database
 systems and value-free SQL templates, Redis command names, messaging systems and destinations, service, release,
 environment and the pod and cluster identity. Never request or response headers, cookies, query strings, SQL values,
 Redis keys or values, message bodies, error messages or stack traces. Kubernetes liveness and readiness probes are not
-traced. Without the logs switch below the package sends traces only.
+traced. Prompts and answers of LLM calls are sent only with the switch above, and logs only with the switch below.
 
 ## Logs (off by default)
 
@@ -180,4 +242,6 @@ the server logs them without the request's context.
 | `LogDrop is unavailable for a moment (HTTP 503). Log records are kept …` | LogDrop is restarting; nothing to do unless `… The kept log records were dropped.` follows (over 2 minutes) |
 | `LogDrop does not accept logs for this project (HTTP 403 logs-disabled)` | Log collection is off for the project or its package; the package retries after 10 minutes |
 | No log records arrive | `LOGDROP_LOGS_ENABLED` is not `true`, the `slog.SetDefault` line is missing, or the service logs below `WARN` |
+| LLM calls have no token counts | An OpenAI chat stream without `IncludeUsage` |
+| LLM calls have no text | `LOGDROP_LLM_CONTENT_ENABLED` is not `true`, the project does not accept it, or the client library does not use `logdropllm.HTTPClient()` |
 | A library's calls are missing | That library is not wrapped (step 2), or the call does not get the request's `ctx` |
