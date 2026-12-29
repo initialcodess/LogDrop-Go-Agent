@@ -64,6 +64,8 @@ type LogPipeline struct {
 	wall        func() time.Time
 	maxQueue    int
 	maxRequest  int
+	maxBytes    int
+	signalName  LogSignal
 	delay       time.Duration
 	holdFirst   time.Duration
 	holdSteps   []time.Duration
@@ -82,6 +84,7 @@ type LogPipeline struct {
 
 	mu             sync.Mutex
 	records        []core.LogRecord
+	queuedBytes    int // of records that are still to be built
 	wake           chan struct{}
 	flushRequested int64
 	flushed        int64
@@ -118,18 +121,34 @@ type LogPipelineOptions struct {
 	Retry        *RetrySchedule
 	QueueSize    int
 	RequestBytes int
+	// QueueBytes bounds the Size of the records queued by AddPrepared; 0 is no bound.
+	QueueBytes int
+	// Signal names what is sent; the zero value is LogsSignal.
+	Signal LogSignal
 	// HoldFirstWait, HoldSteps and HoldLimit replace LogHoldFirstWait, LogHoldSteps and LogHoldLimit.
 	HoldFirstWait time.Duration
 	HoldSteps     []time.Duration
 	HoldLimit     time.Duration
 }
 
+// LogSignal is what a pipeline sends, for its messages, and the reason of the 403 that turns it off for a project.
+type LogSignal struct{ prefix, name, export, records, disabled string }
+
+// The signals of the agent: backend logs, and the text of LLM calls.
+var (
+	LogsSignal    = LogSignal{"logs", "logs", "log export", "log records", LogsDisabledReason}
+	LLMTextSignal = LogSignal{"llm-text", "LLM text", "LLM text export", "LLM texts", "llm-content-disabled"}
+)
+
+func capital(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
 // NewLogPipeline starts the worker.
 func NewLogPipeline(transport Transport, keys *KeySource, diagnostics *diag.Diagnostics, compression string,
 	timeout, scheduleDelay time.Duration, resource []core.SafeAttribute, options LogPipelineOptions) *LogPipeline {
 	p := &LogPipeline{transport: transport, keys: keys, retry: options.Retry, diagnostics: diagnostics,
 		gzip: compression == "gzip", timeout: timeout, resource: resource, clock: options.Clock, wall: options.Wall,
-		maxQueue: options.QueueSize, maxRequest: options.RequestBytes, delay: scheduleDelay,
+		maxQueue: options.QueueSize, maxRequest: options.RequestBytes, maxBytes: options.QueueBytes,
+		signalName: options.Signal, delay: scheduleDelay,
 		holdFirst: options.HoldFirstWait, holdSteps: options.HoldSteps, holdLimit: options.HoldLimit,
 		wake: make(chan struct{}, 1), flushedSignal: make(chan struct{}), done: make(chan struct{})}
 	if p.clock == nil {
@@ -146,6 +165,9 @@ func NewLogPipeline(transport Transport, keys *KeySource, diagnostics *diag.Diag
 	}
 	if p.maxRequest <= 0 {
 		p.maxRequest = LogRequestBytes
+	}
+	if p.signalName == (LogSignal{}) {
+		p.signalName = LogsSignal
 	}
 	if p.delay <= 0 {
 		p.delay = LogScheduleDelay
@@ -217,6 +239,45 @@ func (p *LogPipeline) Add(raw *core.RawLogRecord) {
 	}
 	record.DroppedRecords = p.sinceExported.Swap(0)
 	p.records = append(p.records, record)
+}
+
+// AddPrepared queues a record whose Build masks it later, or drops it when the queue is full, by number or by Size, or
+// shut down.
+func (p *LogPipeline) AddPrepared(record core.LogRecord) {
+	record.ObservedUnixNano = p.wall().UnixNano()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.shutdown || len(p.records)+p.heldRecords >= p.maxQueue || p.maxBytes > 0 && p.queuedBytes+record.Size > p.maxBytes {
+		p.drop(1)
+		return
+	}
+	p.queuedBytes += record.Size
+	p.records = append(p.records, record)
+}
+
+// build gives the records of AddPrepared their attributes, and leaves out those without any.
+func (p *LogPipeline) build(batch []core.LogRecord) []core.LogRecord {
+	kept := batch[:0]
+	for _, record := range batch {
+		if record.Build != nil && !p.buildOne(&record) {
+			p.pending.Add(-1)
+			continue
+		}
+		kept = append(kept, record)
+	}
+	return kept
+}
+
+func (p *LogPipeline) buildOne(record *core.LogRecord) (built bool) {
+	defer func() {
+		if recover() != nil { // text the agent cannot read is not sent
+			p.drop(1)
+			built = false
+		}
+	}()
+	record.Attributes = record.Build()
+	record.Build = nil
+	return len(record.Attributes) > 0
 }
 
 // Exported counts records LogDrop accepted.
@@ -308,11 +369,13 @@ func (p *LogPipeline) sendQueued(drain, stopping bool) {
 		p.mu.Lock()
 		batch := p.records
 		p.records = nil
+		p.queuedBytes = 0
 		p.pending.Add(int64(len(batch)))
 		p.mu.Unlock()
 		if len(batch) == 0 {
 			return
 		}
+		batch = p.build(batch)
 		if round := p.prepareRound(batch); round != nil {
 			p.sendRound(round, stopping)
 		}
@@ -374,12 +437,12 @@ func (p *LogPipeline) sendRound(round *logRound, stopping bool) {
 			round.failures++
 			if stopping || p.retry.Stopped() || now-round.since >= p.holdLimit {
 				p.giveUp(round)
-				p.diagnostics.Warn("logs-unavailable-dropped", "LogDrop stayed unavailable (HTTP 503). The kept log records were dropped.")
+				p.diagnostics.Warn(p.signalName.prefix+"-unavailable-dropped", "LogDrop stayed unavailable (HTTP 503). The kept "+p.signalName.records+" were dropped.")
 				return
 			}
 			round.next = min(now+p.holdDelay(round.failures, retryAfter), round.since+p.holdLimit)
 			p.keep(round)
-			p.diagnostics.Warn("logs-unavailable", "LogDrop is unavailable for a moment (HTTP 503). Log records are kept and sent again for up to 2 minutes.")
+			p.diagnostics.Warn(p.signalName.prefix+"-unavailable", "LogDrop is unavailable for a moment (HTTP 503). "+capital(p.signalName.records)+" are kept and sent again for up to 2 minutes.")
 			return
 		}
 		round.requests = round.requests[1:]
@@ -415,6 +478,9 @@ func (p *LogPipeline) keep(round *logRound) {
 		over = min(over, len(p.records))
 		cut := p.records[len(p.records)-over:]
 		p.lose(int64(over), carried(cut), false)
+		for i := range cut {
+			p.queuedBytes -= cut[i].Size
+		}
 		p.records = p.records[:len(p.records)-over]
 	}
 }
@@ -467,7 +533,7 @@ func (p *LogPipeline) export(request logRequest) (bool, string) {
 		return false, ""
 	}
 	if p.keys.Current() == "" {
-		p.diagnostics.Warn("logs-key-missing", "LogDrop ingest key is not available. Log export skipped.")
+		p.diagnostics.Warn(p.signalName.prefix+"-key-missing", "LogDrop ingest key is not available. "+capital(p.signalName.export)+" skipped.")
 		p.lose(n, request.carried, true)
 		return false, ""
 	}
@@ -533,12 +599,12 @@ func (p *LogPipeline) result(last *Attempt, n, carriedCounts int64) {
 		return
 	}
 	if !last.Answered() {
-		p.diagnostics.Warn("logs-unreachable", "LogDrop is not reachable. Log export failed.")
-		p.diagnostics.Debug("Log export failed: " + last.Code + ".")
+		p.diagnostics.Warn(p.signalName.prefix+"-unreachable", "LogDrop is not reachable. "+capital(p.signalName.export)+" failed.")
+		p.diagnostics.Debug(capital(p.signalName.export) + " failed: " + last.Code + ".")
 		p.lose(n, carriedCounts, true)
 		return
 	}
-	status := last.Status
+	status, s := last.Status, p.signalName
 	switch {
 	case status >= 200 && status < 300:
 		p.exported.Add(n)
@@ -547,20 +613,20 @@ func (p *LogPipeline) result(last *Attempt, n, carriedCounts int64) {
 		d := RetryAfter(last.RetryAfter, p.wall())
 		p.pause(d)
 		p.lose(n, carriedCounts, false)
-		p.diagnostics.Warn("logs-http-429", fmt.Sprintf("LogDrop rate-limited log export (HTTP 429). Log records are dropped for %d s.", int64(d/time.Second)))
+		p.diagnostics.Warn(s.prefix+"-http-429", fmt.Sprintf("LogDrop rate-limited %s (HTTP 429). %s are dropped for %d s.", s.export, capital(s.records), int64(d/time.Second)))
 		return
-	case status == 403 && strings.EqualFold(strings.TrimSpace(last.Reason), LogsDisabledReason):
+	case status == 403 && strings.EqualFold(strings.TrimSpace(last.Reason), s.disabled):
 		p.pause(LogsDisabledPause)
 		p.lose(n, carriedCounts, false)
-		p.diagnostics.Warn("logs-disabled", "LogDrop does not accept logs for this project (HTTP 403 logs-disabled). Log records are dropped for 10 minutes.")
+		p.diagnostics.Warn(s.prefix+"-disabled", fmt.Sprintf("LogDrop does not accept %s for this project (HTTP 403 %s). %s are dropped for 10 minutes.", s.name, s.disabled, capital(s.records)))
 		return
 	case status == 401 || status == 403:
 		p.keys.Rejected()
-		p.diagnostics.Warn(fmt.Sprintf("logs-http-%d", status), fmt.Sprintf("LogDrop refused log export (HTTP %d). Check the ingest key and the project's settings.", status))
+		p.diagnostics.Warn(fmt.Sprintf("%s-http-%d", s.prefix, status), fmt.Sprintf("LogDrop refused %s (HTTP %d). Check the ingest key and the project's settings.", s.export, status))
 	case status == 400:
-		p.diagnostics.Warn("logs-http-400", "LogDrop refused a log batch as invalid (HTTP 400). Its records were dropped, not retried.")
+		p.diagnostics.Warn(s.prefix+"-http-400", "LogDrop refused a batch of "+s.records+" as invalid (HTTP 400). It was dropped, not retried.")
 	default:
-		p.diagnostics.Warn(fmt.Sprintf("logs-http-%d", status), fmt.Sprintf("LogDrop rejected log export (HTTP %d).", status))
+		p.diagnostics.Warn(fmt.Sprintf("%s-http-%d", s.prefix, status), fmt.Sprintf("LogDrop rejected %s (HTTP %d).", s.export, status))
 	}
 	p.lose(n, carriedCounts, true)
 }

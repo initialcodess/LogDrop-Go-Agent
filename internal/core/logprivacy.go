@@ -217,6 +217,9 @@ func longestDigitRun(s string) int {
 	return longest
 }
 
+// MaskText masks text and truncates it to limit bytes.
+func MaskText(text string, limit int) string { return maskTruncate(text, limit) }
+
 // maskTruncate masks text and truncates it to limit bytes. A text far over the limit is cut first at the first
 // newline at least 1 KB past the limit: masking is line-local, so the masked cut is a prefix of the masked whole and,
 // once it is longer than the limit, truncates to the same bytes. Otherwise (one long line, or masking shrank the cut
@@ -286,6 +289,10 @@ type LogRecord struct {
 	DroppedRecords      int64
 	Attributes          []SafeAttribute
 	DroppedAttributes   int
+	// Build, when set, gives the attributes, masked, on the sender's goroutine; without any the record is not sent. Size
+	// is about how many bytes it holds until then.
+	Build func() []SafeAttribute
+	Size  int
 }
 
 // RawLogAttribute is an attribute of a log record before masking.

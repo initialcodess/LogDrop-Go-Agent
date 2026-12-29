@@ -2,11 +2,13 @@ package agent
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/core"
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/diag"
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/export"
+	"github.com/initialcodess/LogDrop-Go-Agent/internal/llmtext"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -24,6 +26,8 @@ type Agent struct {
 	keys      *export.KeySource
 	// Logs is nil unless LOGDROP_LOGS_ENABLED=true.
 	Logs *export.LogPipeline
+	// LLMText is nil unless LOGDROP_LLM_CONTENT_ENABLED=true.
+	LLMText *export.LogPipeline
 }
 
 // Status holds the export counters.
@@ -32,6 +36,8 @@ type Status struct {
 	Closed                                                          bool
 	LogsEnabled                                                     bool
 	LogsExported, LogsDropped, LogsFailed, LogsPending              int64
+	LLMTextEnabled                                                  bool
+	TextsExported, TextsDropped, TextsFailed, TextsPending          int64
 }
 
 // New builds the pipeline from settings, or returns the reason it stays off. transport replaces the HTTP sender in
@@ -42,6 +48,11 @@ func New(settings *Settings, diagnostics *diag.Diagnostics, transport export.Tra
 
 // NewWithLogs is New with logTransport replacing the log export's HTTP sender in tests.
 func NewWithLogs(settings *Settings, diagnostics *diag.Diagnostics, transport, logTransport export.Transport) (*Agent, error) {
+	return NewWithText(settings, diagnostics, transport, logTransport, nil)
+}
+
+// NewWithText is NewWithLogs with textTransport replacing the LLM text export's HTTP sender in tests.
+func NewWithText(settings *Settings, diagnostics *diag.Diagnostics, transport, logTransport, textTransport export.Transport) (*Agent, error) {
 	diagnostics.SetDebug(settings.Debug)
 	var keys *export.KeySource
 	if settings.KeyFile != "" {
@@ -72,30 +83,55 @@ func NewWithLogs(settings *Settings, diagnostics *diag.Diagnostics, transport, l
 		// LogDrop's identity is the exporter's own resource; the SDK's detectors and OTEL_RESOURCE_ATTRIBUTES are left out.
 		sdktrace.WithResource(resource.Empty()),
 	)
+	logPipeline := func(endpoint string, transport export.Transport, options export.LogPipelineOptions) (*export.LogPipeline, error) {
+		if transport == nil {
+			sender, err := export.NewHTTPSender(endpoint, settings.Compression, timeout, settings.CAFile, Distribution+"/"+Version)
+			if err != nil {
+				return nil, fmt.Errorf("transport: %w", err)
+			}
+			transport = sender
+		}
+		return export.NewLogPipeline(transport, keys, diagnostics, settings.Compression, timeout, export.LogScheduleDelay,
+			resourceAttributes, options), nil
+	}
+	var err error
 	a := &Agent{Settings: settings, Provider: provider, admission: admission, queue: queue, exporter: exporter, keys: keys}
 	if settings.LogsEnabled {
 		// Same host, ingest key and resource as traces (service.version is LOGDROP_RELEASE; the agent reads no other
 		// resource attributes); its own connection pool and retry schedule.
-		if logTransport == nil {
-			sender, err := export.NewHTTPSender(settings.LogsEndpoint, settings.Compression, timeout, settings.CAFile,
-				Distribution+"/"+Version)
-			if err != nil {
-				return nil, fmt.Errorf("transport: %w", err)
-			}
-			logTransport = sender
+		if a.Logs, err = logPipeline(settings.LogsEndpoint, logTransport, export.LogPipelineOptions{}); err != nil {
+			return nil, err
 		}
-		a.Logs = export.NewLogPipeline(logTransport, keys, diagnostics, settings.Compression, timeout,
-			export.LogScheduleDelay, resourceAttributes,
-			export.LogPipelineOptions{})
+	}
+	if settings.LLMTextEnabled {
+		if a.LLMText, err = logPipeline(settings.LLMTextEndpoint, textTransport, export.LogPipelineOptions{
+			Signal: export.LLMTextSignal, QueueSize: llmtext.QueueRecords, QueueBytes: llmtext.QueueBytes}); err != nil {
+			return nil, err
+		}
 	}
 	return a, nil
 }
 
-// ShutdownLogs sends the queued log records, for at most budget, and stops log export.
+// ShutdownLogs sends the queued log records and LLM texts, for at most budget, and stops their export.
 func (a *Agent) ShutdownLogs(budget time.Duration) {
-	if a.Logs != nil {
-		a.Logs.Shutdown(budget)
+	var wg sync.WaitGroup
+	for _, p := range []*export.LogPipeline{a.Logs, a.LLMText} {
+		if p != nil {
+			wg.Go(func() { p.Shutdown(budget) })
+		}
 	}
+	wg.Wait()
+}
+
+// FlushLogs sends the log records and LLM texts queued before the call, for at most timeout.
+func (a *Agent) FlushLogs(timeout time.Duration) {
+	var wg sync.WaitGroup
+	for _, p := range []*export.LogPipeline{a.Logs, a.LLMText} {
+		if p != nil {
+			wg.Go(func() { p.Flush(timeout) })
+		}
+	}
+	wg.Wait()
 }
 
 // Flush sends the spans that ended before the call; true when all of them were accepted in time.
@@ -124,6 +160,10 @@ func (a *Agent) Status() Status {
 	if a.Logs != nil {
 		s.LogsEnabled = true
 		s.LogsExported, s.LogsDropped, s.LogsFailed, s.LogsPending = a.Logs.Exported(), a.Logs.Dropped(), a.Logs.Failed(), a.Logs.Pending()
+	}
+	if a.LLMText != nil {
+		s.LLMTextEnabled = true
+		s.TextsExported, s.TextsDropped, s.TextsFailed, s.TextsPending = a.LLMText.Exported(), a.LLMText.Dropped(), a.LLMText.Failed(), a.LLMText.Pending()
 	}
 	return s
 }

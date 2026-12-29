@@ -8,6 +8,7 @@ import (
 
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/core"
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/export"
+	"github.com/initialcodess/LogDrop-Go-Agent/internal/llmctx"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
@@ -51,14 +52,18 @@ func isProbeRoot(span sdktrace.ReadOnlySpan) bool {
 	return strings.HasPrefix(userAgent(span.Attributes()), "kube-probe/")
 }
 
-// OnStart records the span for admission and marks probe traces.
-func (p *Processor) OnStart(_ context.Context, span sdktrace.ReadWriteSpan) {
+// OnStart records the span for admission, marks probe traces, and names the conversation, user and agent on LLM spans.
+func (p *Processor) OnStart(ctx context.Context, span sdktrace.ReadWriteSpan) {
 	c := span.SpanContext()
 	p.admission.Started(c)
 	if isProbeRoot(span) {
 		p.mu.Lock()
 		p.probes[c.TraceID()] = c.SpanID()
 		p.mu.Unlock()
+	}
+	// Libraries that trace their own LLM calls, tools and agents (Anthropic's, ADK) tell the operation at the start.
+	if _, llm := llmctx.Attribute(span, llmctx.OperationKey); llm {
+		llmctx.Describe(ctx, span, "")
 	}
 }
 
@@ -79,7 +84,7 @@ func (p *Processor) OnEnd(span sdktrace.ReadOnlySpan) {
 	for _, kv := range span.Attributes() {
 		values[string(kv.Key)] = kv.Value
 	}
-	name := ApplyNaming(span.Name(), values)
+	name := llmName(span.InstrumentationScope().Name, ApplyNaming(span.Name(), values), values)
 	attributes := make([]attribute.KeyValue, 0, len(values))
 	for key, value := range values {
 		attributes = append(attributes, attribute.KeyValue{Key: attribute.Key(key), Value: value})
