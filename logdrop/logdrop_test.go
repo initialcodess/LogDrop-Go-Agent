@@ -18,12 +18,14 @@ import (
 
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/otlptest"
 	"github.com/initialcodess/LogDrop-Go-Agent/logdrop"
+	"github.com/initialcodess/LogDrop-Go-Agent/logdropllm"
 )
 
 type gateway struct {
 	mu       sync.Mutex
 	logs     []otlptest.LogRecord
 	logKeys  []string
+	texts    []otlptest.LogRecord
 	spans    []otlptest.Span
 	resource map[string]any
 	keys     []string
@@ -32,6 +34,17 @@ type gateway struct {
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	if r.URL.Path == "/v1/llm-content" && r.Header.Get("x-logdrop-ingest-key") != "" {
+		texts, err := otlptest.DecodeLogs(body)
+		if err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		g.mu.Lock()
+		g.texts = append(g.texts, texts.Records...)
+		g.mu.Unlock()
+		return
+	}
 	if r.URL.Path == "/v1/logs" && r.Header.Get("Content-Encoding") == "gzip" {
 		logs, err := otlptest.DecodeLogs(body)
 		if err != nil || logs.Resource["service.name"] != "orders" {
@@ -86,6 +99,7 @@ func TestTracingEndToEnd(t *testing.T) {
 	t.Setenv("LOGDROP_ALLOWED_ATTRIBUTE_KEYS", "order.type")
 	t.Setenv("LOGDROP_SCHEDULE_DELAY", "50ms")
 	t.Setenv("LOGDROP_LOGS_ENABLED", "true")
+	t.Setenv("LOGDROP_LLM_CONTENT_ENABLED", "true")
 	shutdown := logdrop.Start()
 	logger := slog.New(logdrop.SlogHandler(slog.NewTextHandler(io.Discard, nil)))
 	if !logdrop.IsAgentAttached() {
@@ -175,6 +189,20 @@ func TestTracingEndToEnd(t *testing.T) {
 	}
 	if firstKey != "ldtk_first" || agent != "logdrop-go-agent/"+logdrop.Version {
 		t.Fatalf("headers %q %q", firstKey, agent)
+	}
+
+	_, _ = logdropllm.RunTool(context.Background(), "get_balance", map[string]string{"email": "a@b.c"},
+		func(context.Context) (int, error) { return 42, nil })
+	logdrop.Flush(5 * time.Second)
+	step, _ := g.find("execute_tool get_balance")
+	g.mu.Lock()
+	texts := g.texts
+	g.mu.Unlock()
+	if len(texts) != 1 || texts[0].SpanID != step.SpanID || texts[0].Attributes["gen_ai.tool.call.arguments"] != `{"email":"<email>"}` {
+		t.Fatalf("LLM texts %+v", texts)
+	}
+	if s := logdrop.ExportStatus(); !s.LLMTextEnabled || s.ExportedLLMTexts != 1 {
+		t.Fatalf("LLM text status %+v", s)
 	}
 
 	if err := logdrop.UpdateIngestCredential("not a key"); !errors.Is(err, logdrop.ErrInvalidCredential) {
