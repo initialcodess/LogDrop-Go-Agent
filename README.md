@@ -13,6 +13,8 @@ own errors (recovered handler panics) need `http.Server.ErrorLog` set to
 | Path | What it is |
 |---|---|
 | `logdrop` | `Start`, `Flush`, `ExportStatus`, `UpdateIngestCredential`, custom spans, `net/http` server and client, `SlogHandler` (logs) |
+| `logdropllm` | LLM calls of openai-go, anthropic-sdk-go, genai and OpenAI-compatible servers; conversations, users, agents and tools |
+| `logdropllm/librarytest` | The real client libraries against local servers (separate module, outside `go.work`); never released |
 | `logdropsql` | `database/sql` (`logdropsql.Open` instead of `sql.Open`) |
 | `logdropredis` | go-redis v9 (separate module) |
 | `logdropkafka` | segmentio/kafka-go producer and consumer spans (separate module) |
@@ -21,16 +23,23 @@ own errors (recovered handler panics) need `http.Server.ErrorLog` set to
 | `integration` | Every documented integration against real servers (`scripts/integration.sh`); never released |
 | `demo` | A `net/http` demo, the Go counterpart of the other agents' demos |
 | `proof` | A disposable kind cluster with the chart's trace injector (settings only for Go), the demo and Redis |
-| `conformance` | The privacy cases (`privacy`) and backend log cases (`logs`, `python3 -I conformance/logs/reference.py`) shared with the other agents |
+| `conformance` | The privacy cases (`privacy`), backend log cases (`logs`, `python3 -I conformance/logs/reference.py`) and LLM cases (`llm`) shared with the other agents |
 
 Gin, Echo, gorilla/mux, gRPC and pgx use their own OpenTelemetry instrumentation packages (see the quickstart); the
 LogDrop pipeline filters what they record the same way.
+
+LLM calls: `logdropllm` never puts text into a span. With `LOGDROP_LLM_CONTENT_ENABLED=true`, `internal/llmtext` turns
+requests and answers into the messages of OpenTelemetry's conventions on the sender's goroutine, masks them and sends them
+through a second log pipeline to `/v1/llm-content`. Anthropic's library and ADK make spans of their own: `logdropllm`
+completes those instead of adding a second one, and the span processor adds the conversation, user and agent. A call that the
+application describes itself (`logdropllm.StartCall`) is completed the same way, and a library's span inside it does not count.
 
 ## Develop
 
 ```sh
 go test -race ./...                                   # unit, conformance and end-to-end tests (Go 1.26 or newer)
-python3 scripts/conformance.py check                  # shared privacy cases match the Java agent
+(cd logdropllm/librarytest && GOWORK=off go test -race ./...)   # real LLM client libraries, local servers
+python3 scripts/conformance.py check                  # shared privacy, log and LLM cases match the Java agent
 scripts/integration.sh                                # PostgreSQL, Redis, Kafka, RabbitMQ in Docker
 proof/run.sh ../LogDrop-Devops <output dir>           # kind, the chart's injector, the demo
 ```

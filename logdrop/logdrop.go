@@ -26,6 +26,7 @@ import (
 
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/agent"
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/diag"
+	"github.com/initialcodess/LogDrop-Go-Agent/internal/llmtext"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -85,6 +86,10 @@ func Start() func() {
 		logs.Store(a.Logs)
 		diagnostics.Info("LogDrop log export is on: WARN and ERROR records of log/slog (through logdrop.SlogHandler) are sent masked.")
 	}
+	if a.LLMText != nil {
+		llmtext.Use(llmtext.NewRecorder(a.LLMText))
+		diagnostics.Info("LogDrop LLM text is on: prompts, answers and tool data of LLM calls (through logdropllm) are sent masked.")
+	}
 	return Shutdown
 }
 
@@ -101,6 +106,7 @@ func Shutdown() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		logs.Store(nil)
+		llmtext.Use(nil)
 		var wg sync.WaitGroup
 		wg.Go(func() { a.ShutdownLogs(0) })
 		_ = a.Provider.Shutdown(ctx)
@@ -122,11 +128,9 @@ func Flush(timeout time.Duration) bool {
 	if a == nil {
 		return false
 	}
-	// Log records are flushed alongside, within the same timeout; the result is the spans'.
+	// Log records and LLM texts are flushed alongside, within the same timeout; the result is the spans'.
 	var wg sync.WaitGroup
-	if a.Logs != nil {
-		wg.Go(func() { a.Logs.Flush(timeout) })
-	}
+	wg.Go(func() { a.FlushLogs(timeout) })
 	flushed := a.Flush(timeout)
 	wg.Wait()
 	return flushed
@@ -161,6 +165,10 @@ type Status struct {
 	FailedLogRecords int64
 	// PendingLogRecords wait to be sent.
 	PendingLogRecords int64
+	// LLMTextEnabled is true when the text of LLM calls is sent (LOGDROP_LLM_CONTENT_ENABLED=true); the counters below
+	// have the meaning of the log counters.
+	LLMTextEnabled                                                     bool
+	ExportedLLMTexts, DroppedLLMTexts, FailedLLMTexts, PendingLLMTexts int64
 }
 
 // ExportStatus returns the export counters.
@@ -173,7 +181,9 @@ func ExportStatus() Status {
 	return Status{AgentAttached: true, ExportedSpans: s.Exported, FailedSpans: s.Failed, RejectedSpans: s.Rejected,
 		PendingSpans: s.Pending, RefusedSpans: s.Refused, ActiveSpans: s.Active, Closed: s.Closed,
 		LogsEnabled: s.LogsEnabled, ExportedLogRecords: s.LogsExported, DroppedLogRecords: s.LogsDropped,
-		FailedLogRecords: s.LogsFailed, PendingLogRecords: s.LogsPending}
+		FailedLogRecords: s.LogsFailed, PendingLogRecords: s.LogsPending,
+		LLMTextEnabled: s.LLMTextEnabled, ExportedLLMTexts: s.TextsExported, DroppedLLMTexts: s.TextsDropped,
+		FailedLLMTexts: s.TextsFailed, PendingLLMTexts: s.TextsPending}
 }
 
 // Errors of UpdateIngestCredential.

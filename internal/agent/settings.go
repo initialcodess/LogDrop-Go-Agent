@@ -33,6 +33,7 @@ var (
 type Settings struct {
 	TracesEndpoint      string
 	LogsEndpoint        string
+	LLMTextEndpoint     string
 	EndpointHost        string
 	InlineKey           string
 	KeyFile             string
@@ -50,6 +51,7 @@ type Settings struct {
 	CAFile              string
 	Debug               bool
 	LogsEnabled         bool
+	LLMTextEnabled      bool
 	Kubernetes          map[string]string
 	Problems            []string
 }
@@ -103,6 +105,7 @@ func ParseSettings(env map[string]string) *Settings {
 	if endpoint, err := core.TracesEndpoint(trimmed(env["LOGDROP_ENDPOINT"]), insecure); err == nil {
 		s.TracesEndpoint = endpoint
 		s.LogsEndpoint = strings.TrimSuffix(endpoint, "/v1/traces") + "/v1/logs"
+		s.LLMTextEndpoint = strings.TrimSuffix(endpoint, "/v1/traces") + "/v1/llm-content"
 		if parsed, err := url.Parse(endpoint); err == nil {
 			s.EndpointHost = strings.Trim(parsed.Hostname(), "[]")
 		}
@@ -190,6 +193,7 @@ func ParseSettings(env map[string]string) *Settings {
 
 	s.Debug = lower(env["LOGDROP_DEBUG"]) == "true"
 	s.LogsEnabled = LogsEnabled(env)
+	s.LLMTextEnabled = lower(env["LOGDROP_LLM_CONTENT_ENABLED"]) == "true"
 
 	k8s := s.Kubernetes
 	resourceValue(k8s, "k8s.cluster.uid", env["LOGDROP_K8S_CLUSTER_UID"])

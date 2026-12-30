@@ -118,3 +118,29 @@ func ApplyNaming(name string, values map[string]attribute.Value) string {
 	}
 	return name
 }
+
+// anthropicScope is the start of the scope names of the spans that Anthropic's Go library makes itself.
+const anthropicScope = "com.anthropic.sdk.go"
+
+// adkScope is the scope name of the spans that Google's Agent Development Kit makes itself.
+const adkScope = "gcp.vertex.agent"
+
+// llmName gives the LLM spans that Anthropic's library makes itself ("anthropic.messages.create") the names that every
+// LogDrop agent uses: "chat <model>", "execute_tool <tool>", "invoke_agent <agent>". ADK's spans do not name
+// the provider, which is Google for a Gemini model.
+func llmName(scope, name string, values map[string]attribute.Value) string {
+	operation, ok := stringOf(values, "gen_ai.operation.name")
+	if model, _ := stringOf(values, "gen_ai.request.model"); ok && scope == adkScope && strings.HasPrefix(model, "gemini") {
+		if _, has := values["gen_ai.provider.name"]; !has {
+			values["gen_ai.provider.name"] = attribute.StringValue("gcp.gemini")
+		}
+	}
+	if !ok || !strings.HasPrefix(scope, anthropicScope) {
+		return name
+	}
+	of, _ := stringOf(values, map[string]string{"execute_tool": "gen_ai.tool.name", "invoke_agent": "gen_ai.agent.name"}[operation])
+	if operation != "execute_tool" && operation != "invoke_agent" {
+		of, _ = stringOf(values, "gen_ai.request.model")
+	}
+	return strings.TrimSpace(operation + " " + of)
+}
