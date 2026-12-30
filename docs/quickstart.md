@@ -119,7 +119,8 @@ genai.NewClient(ctx, &genai.ClientConfig{HTTPClient: logdropllm.HTTPClient()})  
 ```
 
 It works the same for every server with an OpenAI-compatible API (vLLM, Ollama, OpenRouter), and for libraries that take
-an HTTP client, such as langchaingo (`openai.WithHTTPClient`). If you have your own transport, use
+an HTTP client, such as langchaingo (`openai.WithHTTPClient`). Requests you write yourself with `net/http` are recorded too
+when you send them with `logdropllm.HTTPClient()`; Go cannot see those of another client. If you have your own transport, use
 `logdropllm.Transport(own)`.
 
 - **Token counts of OpenAI chat streams:** OpenAI sends them only when you ask:
