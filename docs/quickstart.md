@@ -131,7 +131,8 @@ when you send them with `logdropllm.HTTPClient()`; Go cannot see those of anothe
   counted twice.
 - **Vertex AI:** genai leaves the sign-in to your HTTP client. Call `config.UseDefaultCredentials()` before
   `genai.NewClient`.
-- **Not covered:** Amazon Bedrock's own client and Genkit.
+- **Not covered:** Amazon Bedrock's own client and Genkit. Record their calls yourself, see
+  [below](#a-model-the-agent-does-not-recognise).
 
 ### Conversations, users, agents and tools
 
@@ -151,6 +152,26 @@ balance, err := logdropllm.RunTool(ctx, "get_balance", args, func(ctx context.Co
 
 `StartTool(ctx, name)` with `End()` does the same without a function; add `Arguments(v)`, `Result(v)` and
 `RecordError(err)` as needed. Use opaque ids of at most 128 characters, never names, e-mail addresses or phone numbers.
+
+### A model the agent does not recognise
+
+A model behind an address or an answer format of your own is not recorded by itself. Say what you know about the call:
+
+```go
+ctx, call := logdropllm.StartCall(ctx, "my-company", "my-model")   // provider and model, as you want to see them in LogDrop
+defer call.End()
+
+answer, err := askMyModel(ctx, question)
+if err != nil {
+	call.RecordError(err)                                          // only the type of the error is sent
+	return err
+}
+call.Tokens(answer.In, answer.Out)                                 // optional; without it the call has no tokens and no cost
+```
+
+`CachedTokens(n)`, `ResponseModel(name)`, `Input(messages)` and `Output(text)` are optional too; the text of the last two
+follows the rules below. The input tokens include the cached ones. A request inside that the agent does recognise is still
+counted once.
 
 ### Prompts and answers (off by default)
 

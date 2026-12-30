@@ -162,7 +162,12 @@ type Value struct {
 
 // ValueOf copies v now, because the application may change it later: a string or bytes as they are (JSON when they are
 // an object or an array), an error as its message, any other value as its JSON.
-func ValueOf(v any) (value Value) {
+func ValueOf(v any) Value { return valueOf(v, maxValue) }
+
+// MessagesOf copies the messages or the text of a call, of which the newest end counts, like ValueOf.
+func MessagesOf(v any) Value { return valueOf(v, MaxBody) }
+
+func valueOf(v any, limit int) (value Value) {
 	defer func() {
 		if recover() != nil { // a MarshalJSON or Error method of the application
 			value = Value{}
@@ -173,29 +178,29 @@ func ValueOf(v any) (value Value) {
 	case nil:
 		return Value{}
 	case string:
-		return textValue(given)
+		return textValue(given, limit)
 	case []byte:
-		return textValue(string(given))
+		return textValue(string(given), limit)
 	case error:
-		return textValue(given.Error())
+		return textValue(given.Error(), limit)
 	default:
 		var out bytes.Buffer
 		e := json.NewEncoder(&out)
 		e.SetEscapeHTML(false)
 		if e.Encode(v) != nil {
-			return textValue(fmt.Sprintf("%T", v))
+			return textValue(fmt.Sprintf("%T", v), limit)
 		}
 		raw = bytes.TrimSpace(out.Bytes())
 	}
-	if len(raw) > maxValue {
-		return Value{text: string(raw[:maxValue]), set: true}
+	if len(raw) > limit {
+		return Value{text: string(raw[:limit]), set: true}
 	}
 	return Value{text: string(raw), json: true, set: true}
 }
 
-func textValue(s string) Value {
-	if len(s) > maxValue {
-		return Value{text: s[:maxValue], set: true}
+func textValue(s string, limit int) Value {
+	if len(s) > limit {
+		return Value{text: s[:limit], set: true}
 	}
 	trimmed := bytes.TrimSpace([]byte(s))
 	isJSON := len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid(trimmed)
@@ -222,4 +227,38 @@ func (r *Recorder) Step(span trace.SpanContext, arguments, result Value) {
 	r.record(span, len(arguments.text)+len(result.text), func() []core.SafeAttribute {
 		return attributes([]member{{Arguments, arguments.content()}, {Result, result.content()}}, false)
 	})
+}
+
+// Messages queues the input and the output of a call that the application describes itself; false when it gave neither.
+func (r *Recorder) Messages(span trace.SpanContext, input, output Value) bool {
+	if !input.set && !output.set {
+		return false
+	}
+	r.record(span, len(input.text)+len(output.text), func() []core.SafeAttribute {
+		return attributes([]member{{Input, asked(input)}, {Output, answered(output)}}, false)
+	})
+	return true
+}
+
+// asked reads one text, or messages in the form of a provider.
+func asked(input Value) []any {
+	if !input.set {
+		return nil
+	}
+	given := input.content()
+	if _, plain := given.(string); !plain {
+		for _, m := range request("chat", object{{"messages", given}}) {
+			if messages, _ := m.value.([]any); m.key == Input && len(messages) > 0 {
+				return messages
+			}
+		}
+	}
+	return message("user", parts(given))
+}
+
+func answered(output Value) []any {
+	if output.text == "" {
+		return nil
+	}
+	return message("assistant", []any{text(output.text, "text")})
 }

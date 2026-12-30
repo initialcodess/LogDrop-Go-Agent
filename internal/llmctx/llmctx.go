@@ -43,6 +43,33 @@ func With(ctx context.Context, key attribute.Key, value string) context.Context 
 	return context.WithValue(ctx, key, value)
 }
 
+// OpenCall is a model call that the application describes itself.
+type OpenCall interface{ Open() bool }
+
+type callKey struct{}
+
+// WithCall returns ctx for the work inside call; nil says that the work is no part of the call around it.
+func WithCall(ctx context.Context, call OpenCall) context.Context {
+	return context.WithValue(ctx, callKey{}, call)
+}
+
+// CallOf returns the open call that the application describes itself around ctx, or nil.
+func CallOf(ctx context.Context) OpenCall {
+	if call, _ := ctx.Value(callKey{}).(OpenCall); call != nil && call.Open() {
+		return call
+	}
+	return nil
+}
+
+// CallOperation reports an operation that is a call to a model.
+func CallOperation(operation string) bool {
+	switch operation {
+	case "chat", "generate_content", "text_completion", "embeddings":
+		return true
+	}
+	return false
+}
+
 func from(ctx context.Context, key attribute.Key) string {
 	value, _ := ctx.Value(key).(string)
 	return value

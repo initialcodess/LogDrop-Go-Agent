@@ -31,7 +31,8 @@ LogDrop pipeline filters what they record the same way.
 LLM calls: `logdropllm` never puts text into a span. With `LOGDROP_LLM_CONTENT_ENABLED=true`, `internal/llmtext` turns
 requests and answers into the messages of OpenTelemetry's conventions on the sender's goroutine, masks them and sends them
 through a second log pipeline to `/v1/llm-content`. Anthropic's library and ADK make spans of their own: `logdropllm`
-completes those instead of adding a second one, and the span processor adds the conversation, user and agent.
+completes those instead of adding a second one, and the span processor adds the conversation, user and agent. A call that the
+application describes itself (`logdropllm.StartCall`) is completed the same way, and a library's span inside it does not count.
 
 ## Develop
 

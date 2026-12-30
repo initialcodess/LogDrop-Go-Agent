@@ -86,6 +86,9 @@ func startStep(ctx context.Context, operation string, key attribute.Key, name st
 	inner, span := otel.Tracer(scopeName, trace.WithInstrumentationVersion(logdrop.Version)).Start(ctx, operation+" "+name,
 		trace.WithAttributes(llmctx.OperationKey.String(operation), key.String(name)))
 	llmctx.Describe(ctx, span, "")
+	if llmctx.CallOf(ctx) != nil {
+		inner = llmctx.WithCall(inner, nil) // the model calls of a tool are its own
+	}
 	return inner, &Step{span: span}
 }
 
@@ -130,17 +133,22 @@ func (s *Step) fail(kind string) {
 	s.span.SetStatus(codes.Error, "")
 }
 
+// finish reports whether this is the first end.
+func (s *Step) finish() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first := !s.ended
+	s.ended = true
+	return first
+}
+
 // End ends the run. Calling it again does nothing.
 func (s *Step) End() {
-	if s == nil {
+	if s == nil || !s.finish() {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ended {
-		return
-	}
-	s.ended = true
 	if s.span.IsRecording() {
 		llmtext.Current().Step(s.span.SpanContext(), s.arguments, s.result)
 	}

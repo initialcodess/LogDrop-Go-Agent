@@ -8,7 +8,7 @@
 //	genai.NewClient(ctx, &genai.ClientConfig{HTTPClient: logdropllm.HTTPClient()})
 //
 // WithConversation, WithUser, StartAgent and StartTool add what an HTTP request cannot tell: which conversation a call
-// belongs to, for whom, and which agents and tools run.
+// belongs to, for whom, and which agents and tools run. StartCall records a call to a model that is not recognised.
 //
 // Spans never hold prompts, answers or tool data. Only the model of a request and the model and usage of a response are
 // kept, read while the application reads the response; requests and responses pass through unchanged. A streamed OpenAI
@@ -115,7 +115,9 @@ func start(r *http.Request) (c *call, traced *http.Request) {
 	}
 	ctx := r.Context()
 	c = &call{span: trace.SpanFromContext(ctx)}
-	if c.foreign = tracesItself(c.span); !c.foreign {
+	if own, _ := llmctx.CallOf(ctx).(*Call); own != nil {
+		c.own, c.span, c.foreign = own, own.step.span, true
+	} else if c.foreign = tracesItself(c.span); !c.foreign {
 		ctx, c.span = otel.Tracer(scopeName, trace.WithInstrumentationVersion(logdrop.Version)).Start(ctx, e.operation,
 			trace.WithSpanKind(trace.SpanKindClient))
 	}
@@ -129,11 +131,7 @@ func start(r *http.Request) (c *call, traced *http.Request) {
 // with gen_ai.operation.name.
 func tracesItself(span trace.Span) bool {
 	operation, _ := llmctx.Attribute(span, llmctx.OperationKey)
-	switch operation {
-	case "chat", "generate_content", "text_completion", "embeddings":
-		return true
-	}
-	return false
+	return llmctx.CallOperation(operation)
 }
 
 // describe sets what is known before the call. A call must not go unanswered because it could not be described.
@@ -235,7 +233,8 @@ func errorType(err error) string {
 // call is one request's span. It ends once: with a failure, the end of the response, or its Close.
 type call struct {
 	span    trace.Span
-	foreign bool // the span of a library or the application, which ends it itself
+	foreign bool  // the span of a library or the application, which ends it itself
+	own     *Call // the call that the application describes itself and this request belongs to
 	mu      sync.Mutex
 	reader  *reader       // nil when the response cannot be read (compressed by the application's own choice)
 	text    *llmtext.Call // nil while text is off
@@ -284,12 +283,19 @@ func (c *call) finish(kind string) {
 		if in.model != "" {
 			found = append(found, attribute.String("gen_ai.response.model", in.model))
 		}
-		if !c.foreign || ownSpan(c.span) {
+		if !c.foreign || c.own != nil || ownSpan(c.span) {
 			found = append(found, in.usage()...)
 		}
 		if kind == "" {
 			kind = in.failure
 		}
+	}
+	if c.own != nil {
+		if kind != "" && c.reader == nil {
+			c.text = nil
+		}
+		c.own.learn(found, c.text)
+		return
 	}
 	if c.foreign {
 		c.add(found)

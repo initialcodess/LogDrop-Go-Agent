@@ -52,6 +52,10 @@ func isProbeRoot(span sdktrace.ReadOnlySpan) bool {
 	return strings.HasPrefix(userAgent(span.Attributes()), "kube-probe/")
 }
 
+// insideCall marks a library's span of a model call that the application describes itself (logdropllm.StartCall): the
+// span stays, but does not count the call a second time. It is not on the export list.
+const insideCall = attribute.Key("logdrop.llm.inside_call")
+
 // OnStart records the span for admission, marks probe traces, and names the conversation, user and agent on LLM spans.
 func (p *Processor) OnStart(ctx context.Context, span sdktrace.ReadWriteSpan) {
 	c := span.SpanContext()
@@ -62,8 +66,11 @@ func (p *Processor) OnStart(ctx context.Context, span sdktrace.ReadWriteSpan) {
 		p.mu.Unlock()
 	}
 	// Libraries that trace their own LLM calls, tools and agents (Anthropic's, ADK) tell the operation at the start.
-	if _, llm := llmctx.Attribute(span, llmctx.OperationKey); llm {
+	if operation, llm := llmctx.Attribute(span, llmctx.OperationKey); llm {
 		llmctx.Describe(ctx, span, "")
+		if llmctx.CallOperation(operation) && llmctx.CallOf(ctx) != nil {
+			span.SetAttributes(insideCall.Bool(true))
+		}
 	}
 }
 
@@ -83,6 +90,13 @@ func (p *Processor) OnEnd(span sdktrace.ReadOnlySpan) {
 	values := map[string]attribute.Value{}
 	for _, kv := range span.Attributes() {
 		values[string(kv.Key)] = kv.Value
+	}
+	if _, counted := values[string(insideCall)]; counted {
+		for key := range values {
+			if strings.HasPrefix(key, "gen_ai.") {
+				delete(values, key)
+			}
+		}
 	}
 	name := llmName(span.InstrumentationScope().Name, ApplyNaming(span.Name(), values), values)
 	attributes := make([]attribute.KeyValue, 0, len(values))
