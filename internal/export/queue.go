@@ -44,21 +44,29 @@ func (q *Queue) signal() {
 	}
 }
 
-// Add queues one span, or drops it when the queue is full or shut down.
+// Add queues one span, or drops it when the queue is full (counted, with a warning) or shut down.
 func (q *Queue) Add(span core.SpanData) {
+	if !q.add(span) {
+		q.exporter.diagnostics.Warn("queue-full", "LogDrop export queue is full. Spans are being dropped.")
+	}
+}
+
+// add reports false for a span the full queue could not take.
+func (q *Queue) add(span core.SpanData) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.shutdown {
-		return
+		return true
 	}
 	if len(q.spans) >= q.maxQueue {
 		q.dropped++
-		return
+		return false
 	}
 	q.spans = append(q.spans, span)
 	if len(q.spans) >= q.batchSize {
 		q.signal()
 	}
+	return true
 }
 
 // Dropped counts spans dropped because the queue was full.

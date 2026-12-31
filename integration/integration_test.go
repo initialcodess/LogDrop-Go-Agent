@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/mux"
+	"github.com/initialcodess/LogDrop-Go-Agent/internal/agent"
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/otlptest"
 	"github.com/initialcodess/LogDrop-Go-Agent/logdrop"
 	"github.com/initialcodess/LogDrop-Go-Agent/logdropamqp"
@@ -32,6 +33,7 @@ import (
 	"github.com/labstack/echo/v4"
 	echov5 "github.com/labstack/echo/v5"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
@@ -378,4 +380,240 @@ func TestIntegrations(t *testing.T) {
 func stringOf(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+// TestSwitchedOff runs the documented libraries with LOGDROP_DISABLED_INSTRUMENTATIONS naming their groups: every
+// call still works against its real server, none of them is traced, and incoming requests and custom spans are. The
+// agent starts once per process, so scripts/integration.sh runs this test in a process of its own.
+func TestSwitchedOff(t *testing.T) {
+	if os.Getenv("LOGDROP_IT") != "1" {
+		t.Skip("run scripts/integration.sh")
+	}
+	g := &gateway{}
+	ingest := httptest.NewServer(g)
+	defer ingest.Close()
+	t.Setenv("LOGDROP_ENDPOINT", ingest.URL)
+	t.Setenv("LOGDROP_ALLOW_INSECURE_TRANSPORT", "true")
+	t.Setenv("LOGDROP_INGEST_KEY", "ldtk_integration")
+	t.Setenv("LOGDROP_SERVICE", "integration")
+	t.Setenv("LOGDROP_SCHEDULE_DELAY", "50ms")
+	t.Setenv("LOGDROP_DISABLED_INSTRUMENTATIONS", "redis, sql, http-client, messaging, grpc")
+	defer logdrop.Start()()
+	// Every call runs inside a custom span, as it would inside a request.
+	ctx, request := logdrop.StartSpan(context.Background(), "request")
+
+	t.Run("redis", func(t *testing.T) {
+		rdb := redis.NewClient(&redis.Options{Addr: os.Getenv("LOGDROP_IT_REDIS")})
+		if err := logdropredis.Instrument(rdb); err != nil {
+			t.Fatal(err)
+		}
+		defer rdb.Close()
+		if err := rdb.Set(ctx, "switched-off", "value", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if value, err := rdb.Get(ctx, "switched-off").Result(); err != nil || value != "value" {
+			t.Fatalf("GET: %q %v", value, err)
+		}
+	})
+
+	// A client that is traced without the LogDrop wrapper gets a tracer that starts no spans.
+	t.Run("redisotel", func(t *testing.T) {
+		rdb := redis.NewClient(&redis.Options{Addr: os.Getenv("LOGDROP_IT_REDIS")})
+		if err := redisotel.InstrumentTracing(rdb); err != nil {
+			t.Fatal(err)
+		}
+		defer rdb.Close()
+		if value, err := rdb.Get(ctx, "switched-off").Result(); err != nil || value != "value" {
+			t.Fatalf("GET: %q %v", value, err)
+		}
+	})
+
+	postgres := os.Getenv("LOGDROP_IT_POSTGRES")
+	t.Run("database/sql", func(t *testing.T) {
+		db, err := logdropsql.Open("pgx", postgres)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var n int
+		if err := db.QueryRowContext(ctx, "SELECT 41 + 1").Scan(&n); err != nil || n != 42 {
+			t.Fatalf("database/sql: %d %v", n, err)
+		}
+	})
+
+	t.Run("pgx", func(t *testing.T) {
+		config, err := pgxpool.ParseConfig(postgres)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config.ConnConfig.Tracer = otelpgx.NewTracer()
+		pool, err := pgxpool.NewWithConfig(ctx, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		var n int
+		if err := pool.QueryRow(ctx, "SELECT 41 + 1").Scan(&n); err != nil || n != 42 {
+			t.Fatalf("pgx: %d %v", n, err)
+		}
+	})
+
+	t.Run("grpc", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler()))
+		healthpb.RegisterHealthServer(server, health.NewServer())
+		go func() { _ = server.Serve(listener) }()
+		defer server.Stop()
+		conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithStatsHandler(otelgrpc.NewClientHandler()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("kafka", func(t *testing.T) {
+		broker := os.Getenv("LOGDROP_IT_KAFKA")
+		var err error
+		for i := 0; i < 30; i++ {
+			var conn *kafka.Conn
+			if conn, err = kafka.Dial("tcp", broker); err == nil {
+				err = conn.CreateTopics(kafka.TopicConfig{Topic: "it-switched-off", NumPartitions: 1, ReplicationFactor: 1})
+				conn.Close()
+				if err == nil || strings.Contains(err.Error(), "already exists") {
+					err = nil
+					break
+				}
+			}
+			time.Sleep(time.Second)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer := &kafka.Writer{Addr: kafka.TCP(broker), Topic: "it-switched-off", BatchTimeout: 10 * time.Millisecond}
+		defer writer.Close()
+		if err := logdropkafka.WriteMessages(ctx, writer, kafka.Message{Value: []byte("body")}); err != nil {
+			t.Fatal(err)
+		}
+		reader := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{broker}, Topic: "it-switched-off", GroupID: "it-switched-off",
+			MaxWait: 100 * time.Millisecond})
+		defer reader.Close()
+		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		message, err := reader.ReadMessage(readCtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(message.Value) != "body" || len(message.Headers) != 0 {
+			t.Errorf("the message is not the one written: %q, headers %v", message.Value, message.Headers)
+		}
+		handled := false
+		_ = logdropkafka.Process(ctx, message, func(context.Context) error { handled = true; return nil })
+		if !handled {
+			t.Error("the handler did not run")
+		}
+	})
+
+	t.Run("rabbitmq", func(t *testing.T) {
+		var conn *amqp.Connection
+		var err error
+		for i := 0; i < 60; i++ {
+			if conn, err = amqp.Dial(os.Getenv("LOGDROP_IT_RABBITMQ")); err == nil {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		channel, err := conn.Channel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := channel.ExchangeDeclare("it-switched-off", "direct", false, true, false, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		queue, err := channel.QueueDeclare("", false, true, true, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := channel.QueueBind(queue.Name, "key", "it-switched-off", false, nil); err != nil {
+			t.Fatal(err)
+		}
+		deliveries, err := channel.Consume(queue.Name, "", true, true, false, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := logdropamqp.Publish(ctx, channel, "it-switched-off", "key", false, false, amqp.Publishing{Body: []byte("body")}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case delivery := <-deliveries:
+			if string(delivery.Body) != "body" || len(delivery.Headers) != 0 {
+				t.Errorf("the delivery is not the message published: %q, headers %v", delivery.Body, delivery.Headers)
+			}
+			handled := false
+			_ = logdropamqp.Process(ctx, delivery, func(context.Context) error { handled = true; return nil })
+			if !handled {
+				t.Error("the handler did not run")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("no delivery")
+		}
+	})
+
+	// An incoming request stays traced; the switched-off client that sends it adds no span and no trace header.
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.Use(otelgin.Middleware("integration"))
+	traceparent := "unset"
+	router.GET("/orders/:id", func(c *gin.Context) {
+		traceparent = c.GetHeader("traceparent")
+		c.Status(200)
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+	outgoing, _ := http.NewRequestWithContext(ctx, "GET", server.URL+"/orders/7", nil)
+	response, err := logdrop.HTTPClient().Do(outgoing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != 200 || traceparent != "" {
+		t.Errorf("status %d, traceparent %q", response.StatusCode, traceparent)
+	}
+
+	request.End()
+	spans := flush(t, g)
+	find(t, spans, 1, func(s otlptest.Span) bool { return s.Name == "request" })
+	find(t, spans, 2, route("/orders/:id"))
+	for _, s := range spans {
+		if s.Name != "request" && s.Attributes["http.route"] != "/orders/:id" {
+			t.Errorf("span %q (kind %d, scope %s) of a switched-off library", s.Name, s.Kind, s.Scope)
+		}
+	}
+	if status := logdrop.ExportStatus(); len(spans) != 2 || status.ExportedSpans != 2 || status.RateLimitedSpans != 0 {
+		t.Errorf("%d spans, status %+v", len(spans), status)
+	}
+}
+
+// The agent knows the wrappers in their own modules, and gRPC's package, by the scope of their spans.
+func TestSwitchesKnowTheScopes(t *testing.T) {
+	scopes := map[string]string{}
+	for _, i := range agent.Instrumentations {
+		scopes[i.Name] = i.Scope
+	}
+	for name, scope := range map[string]string{"logdropkafka": logdropkafka.ScopeName, "logdropamqp": logdropamqp.ScopeName,
+		"otelgrpc": otelgrpc.ScopeName} {
+		if scopes[name] != scope {
+			t.Errorf("%s: the agent switches off scope %q, the package's is %q", name, scopes[name], scope)
+		}
+	}
 }

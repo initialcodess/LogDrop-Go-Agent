@@ -14,6 +14,11 @@
 // With LOGDROP_LOGS_ENABLED=true it also sends log/slog WARN and higher records, masked, through SlogHandler:
 //
 //	slog.SetDefault(slog.New(logdrop.SlogHandler(slog.Default().Handler())))
+//
+// Two settings keep the span volume down: LOGDROP_DISABLED_INSTRUMENTATIONS switches the tracing of wrapped libraries
+// off, by group (redis, sql, http-client, messaging, grpc) or package name (logdropredis, otelgrpc), and
+// LOGDROP_MAX_SPANS_PER_SECOND (default 100, with a burst of 60 seconds' worth; 0 is no limit) bounds the spans the
+// process starts. ExportStatus counts what was dropped.
 package logdrop
 
 import (
@@ -77,7 +82,7 @@ func Start() func() {
 	}
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) { diagnostics.Debug("OpenTelemetry: " + err.Error()) }))
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
-	otel.SetTracerProvider(a.Provider)
+	otel.SetTracerProvider(a.Tracers)
 	current = a
 	diagnostics.Info(fmt.Sprintf("LogDrop Go agent %s is tracing service %q (environment %q) to %s.",
 		Version, settings.Service, settings.Environment, settings.EndpointHost))
@@ -148,6 +153,12 @@ type Status struct {
 	RefusedSpans int64
 	// ActiveSpans are open now.
 	ActiveSpans int64
+	// RateLimitedSpans were not recorded because the span rate limit (LOGDROP_MAX_SPANS_PER_SECOND) was reached.
+	RateLimitedSpans int64
+	// PausedSpans were not recorded while tracing was paused after LogDrop answered HTTP 429 with Retry-After.
+	PausedSpans int64
+	// QueueDroppedSpans had ended but were dropped because the export queue was full.
+	QueueDroppedSpans int64
 	// Closed is true after Shutdown.
 	Closed bool
 	// LogsEnabled is true when log export runs (LOGDROP_LOGS_ENABLED=true); the log counters are 0 otherwise.
@@ -172,6 +183,7 @@ func ExportStatus() Status {
 	s := a.Status()
 	return Status{AgentAttached: true, ExportedSpans: s.Exported, FailedSpans: s.Failed, RejectedSpans: s.Rejected,
 		PendingSpans: s.Pending, RefusedSpans: s.Refused, ActiveSpans: s.Active, Closed: s.Closed,
+		RateLimitedSpans: s.RateLimited, PausedSpans: s.Paused, QueueDroppedSpans: s.QueueDropped,
 		LogsEnabled: s.LogsEnabled, ExportedLogRecords: s.LogsExported, DroppedLogRecords: s.LogsDropped,
 		FailedLogRecords: s.LogsFailed, PendingLogRecords: s.LogsPending}
 }

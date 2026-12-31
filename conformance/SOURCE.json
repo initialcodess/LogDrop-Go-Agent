@@ -5,5 +5,12 @@
     "rules.json": "b91979c4db721e2482929b901e17459907de5dd4c0ab11fbdc76f2dfb03e08ee",
     "span-sanitizer.json": "dde68077e6fd3f7665ea6950d463a335fa99995d5332be6e5546c6bf1f397d47",
     "sql-normalizer.json": "b21cc70f029c4fc493b4846ca46fcb9110e4ebe2e857c250fbda1f8abc8fb17f"
+  },
+  "traces": {
+    "source": "LogDrop-Java-Agent/conformance/traces",
+    "commit": "9cb5271",
+    "files": {
+      "span-controls.json": "b4fd3ebb3e0404f9650b203401b785425f1bcca5073b6245e402e039dd2d02ea"
+    }
   }
 }

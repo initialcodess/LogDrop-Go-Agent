@@ -4,6 +4,8 @@
 // read, never what was in them.
 //
 //	db, err := logdropsql.Open("pgx", os.Getenv("DATABASE_URL"))
+//
+// With sql (or logdropsql) in LOGDROP_DISABLED_INSTRUMENTATIONS, Open and OpenDB are sql.Open and sql.OpenDB.
 package logdropsql
 
 import (
@@ -16,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/XSAM/otelsql"
+	"github.com/initialcodess/LogDrop-Go-Agent/internal/agent"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -131,13 +134,23 @@ func configure(driverName, dsn string, options []Option) config {
 	return c
 }
 
+// switchedOff reports LOGDROP_DISABLED_INSTRUMENTATIONS naming this package or its group, once tracing has started.
+// A database opened before that is traced by a tracer that starts no spans.
+func switchedOff() bool { return agent.InstrumentationDisabled("logdropsql") }
+
 // Open opens a database like sql.Open, with tracing.
 func Open(driverName, dataSourceName string, options ...Option) (*sql.DB, error) {
+	if switchedOff() {
+		return sql.Open(driverName, dataSourceName)
+	}
 	return open(driverName, dataSourceName, otelOptions(configure(driverName, dataSourceName, options)))
 }
 
 // OpenDB opens a database from a connector like sql.OpenDB, with tracing. driverName names the driver for the
 // database system ("pgx", "mysql"); use WithServer for the host and port.
 func OpenDB(connector driver.Connector, driverName string, options ...Option) *sql.DB {
+	if switchedOff() {
+		return sql.OpenDB(connector)
+	}
 	return openDB(connector, otelOptions(configure(driverName, "", options)))
 }

@@ -168,6 +168,44 @@ the server logs them without the request's context.
   usual retries, or another error status) is dropped too. Every dropped record counts in `logdrop.dropped_records` on the next record sent. Traces are never affected.
   `logdrop.ExportStatus()` counts exported, dropped, failed (also in dropped) and pending log records.
 
+## Span volume
+
+A job that makes thousands of database or cache calls in one go (a bulk import, a scheduled sync) produces one span
+per call. Two settings keep that from flooding your project:
+
+| Setting | What it does |
+|---|---|
+| `LOGDROP_DISABLED_INSTRUMENTATIONS` | Comma-separated libraries the package does not trace |
+| `LOGDROP_MAX_SPANS_PER_SECOND` | Most spans the process starts per second (default `100`, `0` is no limit) |
+
+- **Switch a library off:** `LOGDROP_DISABLED_INSTRUMENTATIONS=redis,sql` makes the wrappers of those libraries call
+  the library as if it were not wrapped: no spans, and no code change. The group names are the same in every LogDrop
+  agent: `redis`, `sql`, `mongodb`, `http-client`, `messaging`, `scheduling`, `grpc`, `graphql`. In Go they stand for:
+
+  | Group | Switches off |
+  |---|---|
+  | `redis` | `logdropredis` (go-redis) |
+  | `sql` | `logdropsql` (`database/sql`) and `otelpgx` (pgx) |
+  | `http-client` | `logdrop.HTTPClient()` and `logdrop.Transport` |
+  | `messaging` | `logdropkafka` and `logdropamqp` |
+  | `grpc` | `otelgrpc`, client and server |
+  | `mongodb`, `scheduling`, `graphql` | Nothing in Go; accepted, so one value works for services in several languages |
+
+  To switch off one of them only, use its package name: `logdropredis`, `logdropsql`, `otelpgx`, `logdropkafka`,
+  `logdropamqp` or `otelgrpc` (`redisotel` and `otelsql`, the packages below the first two, work too). Any other name
+  is ignored, with one warning. Incoming HTTP requests and custom spans stay traced. A switched-off HTTP client or
+  messaging wrapper no longer passes the trace on, so the service or consumer it reaches starts a trace of its own.
+- **Span rate limit:** the process starts at most `LOGDROP_MAX_SPANS_PER_SECOND` spans per second (default `100`),
+  with a burst of 60 seconds' worth (6,000 by default) so a short peak passes whole. Spans over the limit are not
+  recorded; your application is not slowed down. `0` removes the limit.
+
+When LogDrop itself answers that a project sends too much (HTTP 429), the package waits as long as the answer asks
+(`Retry-After`) and sends the same batch again. If that is longer than a batch may wait, tracing pauses for that
+time: no span is recorded or sent, and it resumes by itself.
+
+Everything the package drops is counted in `logdrop.ExportStatus()`: `RateLimitedSpans`, `PausedSpans`,
+`QueueDroppedSpans` (export queue full) and `RefusedSpans` (active span limit).
+
 ## Troubleshooting
 
 | You see | Do this |
@@ -177,7 +215,10 @@ the server logs them without the request's context.
 | `LogDrop ingest key is not available` | The Secret `logdrop-trace-ingest-key` is missing in that namespace |
 | `LogDrop rejected the ingest key (HTTP 401)` | The key is revoked, expired or not a traces key |
 | `LogDrop is not reachable` | Egress to the traces endpoint is blocked (network policy, proxy, DNS) |
+| `LogDrop span rate limit reached (LOGDROP_MAX_SPANS_PER_SECOND)` | The process starts more spans than the limit (default 100 per second, burst 6,000). Switch the noisy library off with `LOGDROP_DISABLED_INSTRUMENTATIONS`, or raise the limit |
+| `LogDrop rate-limited trace export (HTTP 429). Tracing is paused for N s.` | The project sends more spans than LogDrop accepts for it. Tracing resumes by itself after the pause; lower the volume as above |
+| `LogDrop export queue is full. Spans are being dropped.` | Spans end faster than they can be sent (LogDrop unreachable for a long time, or a very large burst). Counted in `ExportStatus().QueueDroppedSpans` |
 | `LogDrop is unavailable for a moment (HTTP 503). Log records are kept …` | LogDrop is restarting; nothing to do unless `… The kept log records were dropped.` follows (over 2 minutes) |
 | `LogDrop does not accept logs for this project (HTTP 403 logs-disabled)` | Log collection is off for the project or its package; the package retries after 10 minutes |
 | No log records arrive | `LOGDROP_LOGS_ENABLED` is not `true`, the `slog.SetDefault` line is missing, or the service logs below `WARN` |
-| A library's calls are missing | That library is not wrapped (step 2), or the call does not get the request's `ctx` |
+| A library's calls are missing | That library is not wrapped (step 2), the call does not get the request's `ctx`, or the library is named in `LOGDROP_DISABLED_INSTRUMENTATIONS` |

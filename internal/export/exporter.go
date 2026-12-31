@@ -23,7 +23,8 @@ const (
 // limits (split by start minute, spans outside the clock window dropped and counted as rejected), one request at a
 // time, each serialized once and resent with the same bytes and the current ingest key (RetrySchedule). It counts
 // exported, failed, rejected (HTTP 400, never retried, or dropped before export) and pending spans for flush and
-// export status.
+// export status. A 429 whose Retry-After the request cannot wait for pauses trace export (Pause): until it has passed
+// no request is sent and the batches still queued count as failed.
 type Exporter struct {
 	transport   Transport
 	keys        *KeySource
@@ -33,6 +34,7 @@ type Exporter struct {
 	timeout     time.Duration
 	now         func() int64
 	resource    []core.SafeAttribute
+	pause       *core.TracePause
 	exported    atomic.Int64
 	failed      atomic.Int64
 	rejected    atomic.Int64
@@ -47,7 +49,21 @@ func NewExporter(transport Transport, keys *KeySource, retry *RetrySchedule, dia
 		now = func() int64 { return time.Now().UnixNano() }
 	}
 	return &Exporter{transport: transport, keys: keys, retry: retry, diagnostics: diagnostics,
-		gzip: compression == "gzip", timeout: timeout, now: now, resource: resource}
+		gzip: compression == "gzip", timeout: timeout, now: now, resource: resource, pause: core.NewTracePause(retry.Now)}
+}
+
+// Pause is the pause a trace 429 with Retry-After starts; the sampler drops the spans that start while it lasts.
+func (e *Exporter) Pause() *core.TracePause { return e.pause }
+
+// TraceRetryAfter reads the Retry-After of a trace 429: delta-seconds or an HTTP date, in whole seconds, at most
+// core.MaxTraceRetryAfter; false when missing or unusable (the 429 then keeps the normal retry schedule).
+func TraceRetryAfter(value string, now time.Time) (time.Duration, bool) {
+	// A date is compared with the clock in milliseconds and counted in started seconds, like the Java core.
+	wait, ok := parseRetryAfter(value, now.Truncate(time.Millisecond))
+	if !ok {
+		return 0, false
+	}
+	return min((wait + time.Second - 1).Truncate(time.Second), core.MaxTraceRetryAfter), true
 }
 
 // Exported counts accepted spans.
@@ -90,6 +106,11 @@ func (e *Exporter) Export(spans []core.SpanData) bool {
 	var window *time.Duration
 	succeeded := dropped == 0
 	for _, request := range requests {
+		if e.pause.Paused() {
+			e.count(failed, len(request))
+			succeeded = false
+			continue
+		}
 		e.pending.Add(int64(len(request)))
 		o := e.sendSafely(request, &window)
 		e.pending.Add(-int64(len(request)))
@@ -125,6 +146,7 @@ func (e *Exporter) send(spans []core.SpanData, window **time.Duration) outcome {
 	retries, answered := 0, 0
 	var answeredSince *time.Duration
 	resentAfterWrite := false
+	paused := false
 	var last *Attempt
 	for {
 		if *window != nil && e.retry.WindowOver(**window) {
@@ -149,8 +171,21 @@ func (e *Exporter) send(spans []core.SpanData, window **time.Duration) outcome {
 					since := attemptStart
 					answeredSince = &since
 				}
-				if delay, ok := e.retry.AnswerDelay(*answeredSince, e.timeout, **window, answered); ok && e.retry.Wait(delay, false) {
-					continue
+				// Only a 429 names a wait. One the request can still make is waited for; otherwise the 429 is final and
+				// tracing pauses for it, measured from this answer.
+				var retryAfter time.Duration
+				if attempt.Status == 429 {
+					retryAfter, _ = TraceRetryAfter(attempt.RetryAfter, time.Unix(0, e.now()))
+				}
+				if delay, ok := e.retry.AnswerDelayAfter(*answeredSince, e.timeout, **window, answered, retryAfter); ok {
+					if e.retry.Wait(delay, false) {
+						continue
+					}
+				} else if retryAfter > 0 {
+					e.pause.PauseFor(retryAfter)
+					paused = true
+					e.diagnostics.Warn("http-429-pause", fmt.Sprintf("LogDrop rate-limited trace export (HTTP 429). Tracing is paused for %d s.",
+						int64(retryAfter/time.Second)))
 				}
 			}
 			break
@@ -172,10 +207,11 @@ func (e *Exporter) send(spans []core.SpanData, window **time.Duration) outcome {
 		}
 		break
 	}
-	return e.result(last)
+	return e.result(last, paused)
 }
 
-func (e *Exporter) result(last *Attempt) outcome {
+// result reports the request's last attempt; paused when its 429 already reported the pause it started.
+func (e *Exporter) result(last *Attempt, paused bool) outcome {
 	if last == nil {
 		return failed
 	}
@@ -201,7 +237,9 @@ func (e *Exporter) result(last *Attempt) outcome {
 		e.diagnostics.Warn("http-400", "LogDrop refused a trace batch as invalid (HTTP 400). Its spans were dropped, not retried.")
 		return rejected
 	case 429:
-		e.diagnostics.Warn("http-429", "LogDrop rate-limited trace export (HTTP 429).")
+		if !paused {
+			e.diagnostics.Warn("http-429", "LogDrop rate-limited trace export (HTTP 429).")
+		}
 	default:
 		e.diagnostics.Warn(fmt.Sprintf("http-%d", status), fmt.Sprintf("LogDrop rejected trace export (HTTP %d).", status))
 	}

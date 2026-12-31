@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs integration/ against real PostgreSQL, Redis, Kafka and RabbitMQ in Docker, then removes the containers, the
-# network and the images this script pulled (images that were already there stay).
+# Runs integration/ against real PostgreSQL, Redis, Kafka and RabbitMQ in Docker (the libraries traced, then switched
+# off), then removes the containers, the network and the images this script pulled (images that were already there stay).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NET=logdrop-go-it
@@ -36,12 +36,16 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 cd "$ROOT/integration"
-LOGDROP_IT=1 \
-LOGDROP_IT_POSTGRES="postgres://it:it-local-only@127.0.0.1:15440/it?sslmode=disable" \
-LOGDROP_IT_REDIS=127.0.0.1:16390 \
-LOGDROP_IT_KAFKA=127.0.0.1:29092 \
-LOGDROP_IT_RABBITMQ="amqp://guest:guest@127.0.0.1:15690/" \
-  go test -count=1 -v -run TestIntegrations ./... 2>&1 | grep -E "^(=== RUN|--- |    |ok|FAIL|PASS|panic)" | tee "${TMPDIR:-/tmp}/logdrop-go-it.log" || true
+export LOGDROP_IT=1
+export LOGDROP_IT_POSTGRES="postgres://it:it-local-only@127.0.0.1:15440/it?sslmode=disable"
+export LOGDROP_IT_REDIS=127.0.0.1:16390
+export LOGDROP_IT_KAFKA=127.0.0.1:29092
+export LOGDROP_IT_RABBITMQ="amqp://guest:guest@127.0.0.1:15690/"
+: > "${TMPDIR:-/tmp}/logdrop-go-it.log"
+# The agent starts once per process: the libraries traced, then switched off (LOGDROP_DISABLED_INSTRUMENTATIONS).
+for run in TestIntegrations TestSwitchedOff; do
+  go test -count=1 -v -run "^$run\$" ./... 2>&1 | grep -E "^(=== RUN|--- |    |ok|FAIL|PASS|panic)" | tee -a "${TMPDIR:-/tmp}/logdrop-go-it.log" || true
+done
 if grep -q "^FAIL" "${TMPDIR:-/tmp}/logdrop-go-it.log"; then
   docker ps -a --filter name=logdrop-go-it --format '{{.Names}} {{.Status}}'
   docker logs --tail 15 logdrop-go-it-rabbit 2>&1 | sed 's/^/rabbitmq: /'
