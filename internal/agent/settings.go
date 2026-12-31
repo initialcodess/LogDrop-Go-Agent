@@ -52,6 +52,12 @@ type Settings struct {
 	LogsEnabled         bool
 	Kubernetes          map[string]string
 	Problems            []string
+
+	// MaxSpansPerSecond is LOGDROP_MAX_SPANS_PER_SECOND: the spans this process may start per second (burst: 60 s of
+	// it); 0 is no limit.
+	MaxSpansPerSecond int
+	// DisabledInstrumentations are the names of LOGDROP_DISABLED_INSTRUMENTATIONS (groups and integrations).
+	DisabledInstrumentations []string
 }
 
 // Environment reads the process environment.
@@ -157,6 +163,16 @@ func ParseSettings(env map[string]string) *Settings {
 		limits = mvp
 	}
 	s.Limits = limits
+	s.MaxSpansPerSecond = readInteger(env, "LOGDROP_MAX_SPANS_PER_SECOND", core.DefaultSpanRate, &found)
+	if s.MaxSpansPerSecond < 0 || s.MaxSpansPerSecond > core.MaxSpanRate {
+		found = append(found, fmt.Sprintf("LOGDROP_MAX_SPANS_PER_SECOND must be a whole number from 0 (no limit) to %d.", core.MaxSpanRate))
+		s.MaxSpansPerSecond = core.DefaultSpanRate
+	}
+	if names, ok := DisabledNames(env[DisabledInstrumentationsEnv]); ok {
+		s.DisabledInstrumentations = names
+	} else {
+		found = append(found, "LOGDROP_DISABLED_INSTRUMENTATIONS must be at most 64 comma-separated names of letters, digits, '.', '_' and '-'.")
+	}
 
 	s.MaxQueueSize = readInteger(env, "LOGDROP_MAX_QUEUE_SIZE", core.MvpMaxQueueSize, &found)
 	s.MaxExportBatchSize = readInteger(env, "LOGDROP_MAX_EXPORT_BATCH_SIZE", core.MvpMaxExportBatchSize, &found)

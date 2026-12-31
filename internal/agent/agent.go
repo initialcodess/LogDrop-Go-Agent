@@ -9,6 +9,7 @@ import (
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/export"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // AbandonedSpan is how long an open span counts against the active span limit.
@@ -24,6 +25,10 @@ type Agent struct {
 	keys      *export.KeySource
 	// Logs is nil unless LOGDROP_LOGS_ENABLED=true.
 	Logs *export.LogPipeline
+	// Tracers is the tracer provider the process uses: Provider, or with LOGDROP_DISABLED_INSTRUMENTATIONS Provider
+	// behind the switches (the switched-off integrations get tracers that start no spans).
+	Tracers  trace.TracerProvider
+	switches *Switches
 }
 
 // Status holds the export counters.
@@ -32,6 +37,10 @@ type Status struct {
 	Closed                                                          bool
 	LogsEnabled                                                     bool
 	LogsExported, LogsDropped, LogsFailed, LogsPending              int64
+
+	// RateLimited, Paused and QueueDropped count the spans dropped by LOGDROP_MAX_SPANS_PER_SECOND, while tracing was
+	// paused after a 429, and because the export queue was full.
+	RateLimited, Paused, QueueDropped int64
 }
 
 // New builds the pipeline from settings, or returns the reason it stays off. transport replaces the HTTP sender in
@@ -63,16 +72,29 @@ func NewWithLogs(settings *Settings, diagnostics *diag.Diagnostics, transport, l
 		settings.Compression, timeout, resourceAttributes, nil)
 	queue := export.NewQueue(exporter, settings.MaxQueueSize, settings.MaxExportBatchSize,
 		time.Duration(settings.ScheduleDelayMillis)*time.Millisecond)
+	rate, err := core.NewSpanRateLimiter(settings.MaxSpansPerSecond, diag.Monotonic)
+	if err != nil {
+		return nil, fmt.Errorf("span rate: %w", err)
+	}
 	admission := NewAdmission(settings.Limits.MaxActiveSpans, AbandonedSpan, func() {
 		diagnostics.Warn("admission", "LogDrop active span limit reached. New spans are being refused.")
-	}, nil)
+	}, nil).Guard(exporter.Pause(), rate, func() {
+		diagnostics.Warn("span-rate", "LogDrop span rate limit reached (LOGDROP_MAX_SPANS_PER_SECOND). New spans are being dropped.")
+	})
 	provider := sdktrace.NewTracerProvider(
 		sdktrace.WithSampler(admission),
 		sdktrace.WithSpanProcessor(NewProcessor(admission, settings.Limits, queue)),
 		// LogDrop's identity is the exporter's own resource; the SDK's detectors and OTEL_RESOURCE_ATTRIBUTES are left out.
 		sdktrace.WithResource(resource.Empty()),
 	)
-	a := &Agent{Settings: settings, Provider: provider, admission: admission, queue: queue, exporter: exporter, keys: keys}
+	a := &Agent{Settings: settings, Provider: provider, Tracers: provider, switches: Resolve(settings.DisabledInstrumentations),
+		admission: admission, queue: queue, exporter: exporter, keys: keys}
+	if a.switches.Any() {
+		a.Tracers = &tracers{sdk: provider, switches: a.switches}
+	}
+	if a.switches.Unknown {
+		diagnostics.Warn("disabled-instrumentations", "LOGDROP_DISABLED_INSTRUMENTATIONS has a name this agent does not know. That name is ignored.")
+	}
 	if settings.LogsEnabled {
 		// Same host, ingest key and resource as traces (service.version is LOGDROP_RELEASE; the agent reads no other
 		// resource attributes); its own connection pool and retry schedule.
@@ -120,6 +142,10 @@ func (a *Agent) Status() Status {
 		Active:    int64(a.admission.Active()),
 		Abandoned: a.admission.Abandoned(),
 		Closed:    a.queue.IsShutdown(),
+
+		RateLimited:  a.admission.RateLimited(),
+		Paused:       a.admission.Paused(),
+		QueueDropped: a.queue.Dropped(),
 	}
 	if a.Logs != nil {
 		s.LogsEnabled = true

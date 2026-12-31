@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/initialcodess/LogDrop-Go-Agent/internal/agent"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -74,13 +75,23 @@ func Middleware(options ...HandlerOption) func(http.Handler) http.Handler {
 }
 
 // Transport traces the requests sent through base (http.DefaultTransport when nil) and passes the trace on to the
-// services called.
+// services called. With http-client in LOGDROP_DISABLED_INSTRUMENTATIONS the requests go to base as they are.
 func Transport(base http.RoundTripper) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return otelhttp.NewTransport(base,
-		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method }))
+	return transport{base: base, traced: otelhttp.NewTransport(base,
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method }))}
+}
+
+// transport asks per request, so a client built before Start (a package variable) follows the setting too.
+type transport struct{ base, traced http.RoundTripper }
+
+func (t transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if agent.InstrumentationDisabled(agent.HTTPClient) {
+		return t.base.RoundTrip(r)
+	}
+	return t.traced.RoundTrip(r)
 }
 
 // HTTPClient returns a client whose requests are traced.

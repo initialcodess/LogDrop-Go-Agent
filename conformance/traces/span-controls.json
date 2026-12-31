@@ -1,0 +1,132 @@
+{
+  "description": "How every LogDrop backend agent keeps its own span volume down (LogDrop-Backend-Spring#1332): a list of instrumentations to switch off, a span rate limit per process, a pause on HTTP 429 with Retry-After, and counters for every span it drops. The Java core is the reference implementation.",
+  "disabledInstrumentations": {
+    "env": "LOGDROP_DISABLED_INSTRUMENTATIONS",
+    "default": "",
+    "format": "Comma-separated names. Each item is trimmed and lowercased; empty items are ignored; duplicates count once. A name is 1 to 64 characters of a-z, 0-9, '.', '_' and '-', starting with a letter or digit. At most 64 names. Anything else makes the setting invalid, which the agent reports like any other invalid LOGDROP_* setting.",
+    "meaning": "A named instrumentation is not installed: the library runs untouched and no span is recorded for it. Context propagation by other instrumentations is not affected.",
+    "groups": {
+      "redis": "every Redis client the agent traces",
+      "sql": "every SQL database client the agent traces",
+      "mongodb": "MongoDB clients",
+      "http-client": "outgoing HTTP calls",
+      "messaging": "message brokers (AMQP/RabbitMQ, Kafka, JMS, ...), producers and consumers",
+      "scheduling": "scheduled and background jobs (timers, cron, schedulers)",
+      "grpc": "gRPC clients and servers",
+      "graphql": "GraphQL execution"
+    },
+    "groupRule": "Every agent accepts every group name, also one it has nothing to switch off for, so one value works for a fleet in several languages. Besides the groups an agent accepts the names of its own instrumentations, which its documentation lists. A well-formed name the agent does not know is ignored and reported once as a warning that names the setting, never the value; the Java agent cannot know every upstream module and passes such a name on as otel.instrumentation.<name>.enabled=false without a warning.",
+    "cases": [
+      { "name": "unset", "value": null, "valid": true, "names": [] },
+      { "name": "empty", "value": "  ", "valid": true, "names": [] },
+      { "name": "trimmed, lowercased, empty items ignored", "value": " Redis , ,scheduling,,", "valid": true, "names": ["redis", "scheduling"] },
+      { "name": "duplicates count once, order kept", "value": "sql,redis,SQL", "valid": true, "names": ["sql", "redis"] },
+      { "name": "own instrumentation names", "value": "spring-scheduling,io_redis,pg.pool", "valid": true, "names": ["spring-scheduling", "io_redis", "pg.pool"] },
+      { "name": "wrong separator", "value": "redis;sql", "valid": false },
+      { "name": "space inside a name", "value": "http client", "valid": false },
+      { "name": "starts with a dash", "value": "-redis", "valid": false },
+      { "name": "64 characters", "value": "a123456789012345678901234567890123456789012345678901234567890123", "valid": true, "names": ["a123456789012345678901234567890123456789012345678901234567890123"] },
+      { "name": "65 characters", "value": "a1234567890123456789012345678901234567890123456789012345678901234", "valid": false }
+    ]
+  },
+  "spanRate": {
+    "env": "LOGDROP_MAX_SPANS_PER_SECOND",
+    "default": 100,
+    "min": 0,
+    "max": 100000,
+    "off": 0,
+    "burstSeconds": 60,
+    "algorithm": "Token bucket per process. capacity = rate x burstSeconds tokens; the bucket starts full. At every span start: tokens = min(capacity, tokens + elapsed milliseconds since the previous check x rate / 1000), a clock that went backwards adds nothing and does not move the time of the previous check; with at least 1 token the span takes 1 and is admitted, otherwise it is dropped. The check comes before the active span limit. 0 switches the limit off. A value that is not a whole number from min to max makes the setting invalid.",
+    "dropped": "A dropped span is not recorded and not exported, exactly like a span the active span limit refuses. It is counted in rateLimitedSpans and the agent warns once per its diagnostics interval: \"LogDrop span rate limit reached (LOGDROP_MAX_SPANS_PER_SECOND). New spans are being dropped.\"",
+    "why100": "LogDrop accepts 100 spans per second per project (burst 16,384) and answers 429 above that, so a process that sends more only loses the rest at the gateway.",
+    "cases": [
+      {
+        "name": "full bucket, then the rate",
+        "rate": 100,
+        "steps": [
+          { "atMillis": 0, "spans": 6001, "admitted": 6000 },
+          { "atMillis": 1000, "spans": 101, "admitted": 100 },
+          { "atMillis": 1005, "spans": 1, "admitted": 0 },
+          { "atMillis": 1010, "spans": 2, "admitted": 1 }
+        ]
+      },
+      {
+        "name": "a quiet process never saves more than the capacity",
+        "rate": 10,
+        "steps": [
+          { "atMillis": 0, "spans": 600, "admitted": 600 },
+          { "atMillis": 3600000, "spans": 601, "admitted": 600 }
+        ]
+      },
+      {
+        "name": "a clock that goes backwards adds nothing",
+        "rate": 1,
+        "steps": [
+          { "atMillis": 5000, "spans": 61, "admitted": 60 },
+          { "atMillis": 4000, "spans": 1, "admitted": 0 },
+          { "atMillis": 5500, "spans": 1, "admitted": 0 },
+          { "atMillis": 6000, "spans": 1, "admitted": 1 }
+        ]
+      },
+      {
+        "name": "0 is no limit",
+        "rate": 0,
+        "steps": [
+          { "atMillis": 0, "spans": 100000, "admitted": 100000 }
+        ]
+      }
+    ],
+    "settingCases": [
+      { "value": null, "valid": true, "rate": 100 },
+      { "value": "0", "valid": true, "rate": 0 },
+      { "value": " 250 ", "valid": true, "rate": 250 },
+      { "value": "100000", "valid": true, "rate": 100000 },
+      { "value": "100001", "valid": false },
+      { "value": "-1", "valid": false },
+      { "value": "1.5", "valid": false },
+      { "value": "fast", "valid": false }
+    ]
+  },
+  "tooManyRequests": {
+    "appliesTo": "trace export (POST /v1/traces). Log export keeps its own rule (logs/log-export.json).",
+    "maxRetryAfterSeconds": 300,
+    "retryAfter": "Retry-After as delta-seconds or an HTTP date (IMF-fixdate), capped at maxRetryAfterSeconds. Missing or unusable: null, and the 429 is handled on the agent's normal retry schedule as before.",
+    "rule": "With a usable Retry-After of N seconds: if the agent's retry schedule still allows another attempt of this request and an attempt that starts max(schedule delay, N seconds) from now is still inside the request's retry bounds (export timeout, retry window, shutdown), the same request is sent again after that wait. Otherwise the request is final: its spans are counted as failed, and when N > 0 tracing pauses for N seconds, measured from the answer.",
+    "pause": "While paused: spans that start are dropped before they are recorded and counted in pausedSpans; batches still queued are failed without a request and counted as failed; no trace request is sent. A later 429 can only extend the pause. The agent warns once: \"LogDrop rate-limited trace export (HTTP 429). Tracing is paused for N s.\" Logs, context propagation and the application are not affected. When the pause ends tracing continues by itself.",
+    "retryAfterCases": [
+      { "name": "missing", "header": null, "seconds": null },
+      { "name": "empty", "header": " ", "seconds": null },
+      { "name": "seconds", "header": "3", "seconds": 3 },
+      { "name": "trimmed", "header": " 7 ", "seconds": 7 },
+      { "name": "zero", "header": "0", "seconds": 0 },
+      { "name": "at the cap", "header": "300", "seconds": 300 },
+      { "name": "over the cap", "header": "301", "seconds": 300 },
+      { "name": "huge", "header": "999999999999", "seconds": 300 },
+      { "name": "negative", "header": "-1", "seconds": null },
+      { "name": "fraction", "header": "1.5", "seconds": null },
+      { "name": "text", "header": "soon", "seconds": null },
+      { "name": "HTTP date 10 s ahead", "header": "Wed, 21 Oct 2015 07:28:10 GMT", "nowMillis": 1445412480000, "seconds": 10 },
+      { "name": "HTTP date in the past", "header": "Wed, 21 Oct 2015 07:28:00 GMT", "nowMillis": 1445412490000, "seconds": 0 },
+      { "name": "HTTP date far ahead", "header": "Wed, 21 Oct 2015 08:28:00 GMT", "nowMillis": 1445412480000, "seconds": 300 }
+    ],
+    "decisionCases": [
+      { "name": "no Retry-After, schedule continues", "retryAfterSeconds": null, "scheduleDelayMillis": 1000, "boundMillis": 5000, "action": "resend", "waitMillis": 1000 },
+      { "name": "no Retry-After, schedule is over", "retryAfterSeconds": null, "scheduleDelayMillis": null, "boundMillis": 5000, "action": "final", "pauseSeconds": 0 },
+      { "name": "Retry-After shorter than the schedule delay", "retryAfterSeconds": 1, "scheduleDelayMillis": 1500, "boundMillis": 5000, "action": "resend", "waitMillis": 1500 },
+      { "name": "Retry-After longer than the schedule delay, inside the bounds", "retryAfterSeconds": 3, "scheduleDelayMillis": 1000, "boundMillis": 5000, "action": "resend", "waitMillis": 3000 },
+      { "name": "Retry-After reaches the bound", "retryAfterSeconds": 5, "scheduleDelayMillis": 1000, "boundMillis": 5000, "action": "final", "pauseSeconds": 5 },
+      { "name": "Retry-After far beyond the bounds", "retryAfterSeconds": 82, "scheduleDelayMillis": 1000, "boundMillis": 5000, "action": "final", "pauseSeconds": 82 },
+      { "name": "schedule is over, Retry-After pauses", "retryAfterSeconds": 2, "scheduleDelayMillis": null, "boundMillis": 5000, "action": "final", "pauseSeconds": 2 },
+      { "name": "Retry-After 0 is the normal schedule", "retryAfterSeconds": 0, "scheduleDelayMillis": 1000, "boundMillis": 5000, "action": "resend", "waitMillis": 1000 },
+      { "name": "Retry-After 0 and the schedule is over", "retryAfterSeconds": 0, "scheduleDelayMillis": null, "boundMillis": 5000, "action": "final", "pauseSeconds": 0 }
+    ],
+    "decisionNote": "scheduleDelayMillis is the wait the agent's retry schedule gives for the next attempt (null: no further attempt). boundMillis is how long from now the next attempt may still start. An attempt may start when its wait is less than boundMillis."
+  },
+  "counters": {
+    "rateLimitedSpans": "spans dropped by LOGDROP_MAX_SPANS_PER_SECOND",
+    "pausedSpans": "spans dropped while tracing was paused after a 429",
+    "queueDroppedSpans": "finished spans dropped because the export queue was full; the agent warns once: \"LogDrop export queue is full. Spans are being dropped.\"",
+    "where": "Next to the agent's existing export counters (exported, failed, refused, ...) in the status the agent already offers (its API, its diagnostics), each a total since start that never decreases."
+  },
+  "sampling": "No ratio sampling. LogDrop keeps every trace of a service complete and marks errors on the spans it stores; a ratio decided at the first span cannot know whether the trace will fail, and agents do not follow the sampled flag of a caller. Volume is controlled by switching instrumentations off, the span rate limit, and LogDrop's own budget."
+}

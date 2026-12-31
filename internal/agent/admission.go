@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/initialcodess/LogDrop-Go-Agent/internal/core"
 	"github.com/initialcodess/LogDrop-Go-Agent/internal/diag"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
@@ -20,14 +21,18 @@ type spanKey struct {
 }
 
 // Admission is always-on sampling with an explicit overload refusal, like the Java core's ActiveSpanAdmission: never
-// percentage or parent-flag-based sampling. With a maximum age, a span that never ends (an instrumentation or
-// application leak) stops counting against the limit after that age, so leaks cannot switch tracing off for good. It
-// is still exported if it ends later.
+// percentage or parent-flag-based sampling. A span is dropped while trace export is paused (core.TracePause) or over
+// the span rate limit (core.SpanRateLimiter), and refused over the active span limit, in that order. With a maximum
+// age, a span that never ends (an instrumentation or application leak) stops counting against the limit after that
+// age, so leaks cannot switch tracing off for good. It is still exported if it ends later.
 type Admission struct {
 	limit        int
 	maxAge       time.Duration
 	onRefusal    func()
 	clock        func() time.Duration
+	pause        *core.TracePause
+	rate         *core.SpanRateLimiter
+	onRateLimit  func()
 	mu           sync.Mutex
 	started      map[spanKey]time.Duration
 	active       int
@@ -44,6 +49,13 @@ func NewAdmission(limit int, maxAge time.Duration, onRefusal func(), clock func(
 	return &Admission{limit: limit, maxAge: maxAge, onRefusal: onRefusal, clock: clock, started: map[spanKey]time.Duration{}}
 }
 
+// Guard adds the trace export pause and the span rate limit, checked in that order before the active span limit.
+// Either may be nil.
+func (a *Admission) Guard(pause *core.TracePause, rate *core.SpanRateLimiter, onRateLimited func()) *Admission {
+	a.pause, a.rate, a.onRateLimit = pause, rate, onRateLimited
+	return a
+}
+
 // Active counts open admitted spans.
 func (a *Admission) Active() int {
 	a.mu.Lock()
@@ -57,9 +69,34 @@ func (a *Admission) Refused() int64 { return a.refused.Load() }
 // Abandoned counts spans that stopped counting because they never ended.
 func (a *Admission) Abandoned() int64 { return a.abandoned.Load() }
 
-// ShouldSample admits a span while fewer than the limit are open.
+// RateLimited counts spans dropped by LOGDROP_MAX_SPANS_PER_SECOND.
+func (a *Admission) RateLimited() int64 {
+	if a.rate == nil {
+		return 0
+	}
+	return a.rate.Dropped()
+}
+
+// Paused counts spans dropped while trace export was paused after a 429.
+func (a *Admission) Paused() int64 {
+	if a.pause == nil {
+		return 0
+	}
+	return a.pause.Dropped()
+}
+
+// ShouldSample admits a span while tracing is not paused, the span rate allows it and fewer than the limit are open.
 func (a *Admission) ShouldSample(p sdktrace.SamplingParameters) sdktrace.SamplingResult {
 	state := trace.SpanContextFromContext(p.ParentContext).TraceState()
+	if a.pause != nil && a.pause.Dropping() {
+		return sdktrace.SamplingResult{Decision: sdktrace.Drop, Tracestate: state}
+	}
+	if a.rate != nil && !a.rate.TryAcquire() {
+		if a.onRateLimit != nil {
+			a.onRateLimit()
+		}
+		return sdktrace.SamplingResult{Decision: sdktrace.Drop, Tracestate: state}
+	}
 	a.mu.Lock()
 	admitted := a.active < a.limit || (a.maxAge > 0 && a.evictAbandoned())
 	if admitted {

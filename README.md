@@ -21,7 +21,7 @@ own errors (recovered handler panics) need `http.Server.ErrorLog` set to
 | `integration` | Every documented integration against real servers (`scripts/integration.sh`); never released |
 | `demo` | A `net/http` demo, the Go counterpart of the other agents' demos |
 | `proof` | A disposable kind cluster with the chart's trace injector (settings only for Go), the demo and Redis |
-| `conformance` | The privacy cases (`privacy`) and backend log cases (`logs`, `python3 -I conformance/logs/reference.py`) shared with the other agents |
+| `conformance` | The privacy cases (`privacy`), backend log cases (`logs`, `python3 -I conformance/logs/reference.py`) and span volume cases (`traces`: `LOGDROP_DISABLED_INSTRUMENTATIONS`, `LOGDROP_MAX_SPANS_PER_SECOND`, a trace 429 with `Retry-After`) shared with the other agents; `SOURCE.json` records the Java agent commit and the hashes of `privacy` and `traces` |
 
 Gin, Echo, gorilla/mux, gRPC and pgx use their own OpenTelemetry instrumentation packages (see the quickstart); the
 LogDrop pipeline filters what they record the same way.
@@ -30,7 +30,7 @@ LogDrop pipeline filters what they record the same way.
 
 ```sh
 go test -race ./...                                   # unit, conformance and end-to-end tests (Go 1.26 or newer)
-python3 scripts/conformance.py check                  # shared privacy cases match the Java agent
+python3 scripts/conformance.py check                  # shared privacy and span volume cases match the Java agent
 scripts/integration.sh                                # PostgreSQL, Redis, Kafka, RabbitMQ in Docker
 proof/run.sh ../LogDrop-Devops <output dir>           # kind, the chart's injector, the demo
 ```

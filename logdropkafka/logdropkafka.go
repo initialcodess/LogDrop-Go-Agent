@@ -1,6 +1,8 @@
 // Package logdropkafka traces Kafka messages sent and processed with github.com/segmentio/kafka-go for LogDrop, and
 // passes the trace on in the message headers, so a message's processing continues the trace that sent it. Tracing
-// starts with logdrop.Start; message keys and values are never recorded.
+// starts with logdrop.Start; message keys and values are never recorded. With messaging (or logdropkafka) in
+// LOGDROP_DISABLED_INSTRUMENTATIONS the calls go to the library as they are: no span, and the message headers are
+// neither written nor read.
 //
 //	err := logdropkafka.WriteMessages(ctx, writer, kafka.Message{Value: body})   // instead of writer.WriteMessages
 //	err := logdropkafka.Process(ctx, message, handle)                            // around the work for one message
@@ -17,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // ScopeName is the instrumentation scope of the spans.
@@ -53,6 +56,13 @@ func (h headers) Keys() []string {
 
 func tracer() trace.Tracer { return otel.Tracer(ScopeName) }
 
+// switchedOff reports LOGDROP_DISABLED_INSTRUMENTATIONS naming this package or its group: the agent's tracer provider
+// answers for the setting.
+func switchedOff() bool {
+	agent, ok := otel.GetTracerProvider().(interface{ LogDropInstrumentationDisabled(string) bool })
+	return ok && agent.LogDropInstrumentationDisabled("logdropkafka")
+}
+
 func destination(writer *kafka.Writer, message kafka.Message) string {
 	if message.Topic != "" {
 		return message.Topic
@@ -83,6 +93,9 @@ func recordError(span trace.Span, err error) {
 // WriteMessages sends messages with writer like writer.WriteMessages: each message gets a producer span and carries
 // the trace in its headers.
 func WriteMessages(ctx context.Context, writer *kafka.Writer, messages ...kafka.Message) error {
+	if switchedOff() {
+		return writer.WriteMessages(ctx, messages...)
+	}
 	spans := make([]trace.Span, len(messages))
 	for i := range messages {
 		topic := destination(writer, messages[i])
@@ -110,6 +123,9 @@ func WriteMessages(ctx context.Context, writer *kafka.Writer, messages ...kafka.
 // StartProcess starts the consumer span of message, continuing the trace in its headers. End the span when the
 // message is processed.
 func StartProcess(ctx context.Context, message kafka.Message) (context.Context, trace.Span) {
+	if switchedOff() {
+		return ctx, noop.Span{}
+	}
 	parent := otel.GetTextMapPropagator().Extract(ctx, headers{&message})
 	return tracer().Start(parent, message.Topic+" process", trace.WithSpanKind(trace.SpanKindConsumer),
 		trace.WithAttributes(
@@ -123,6 +139,9 @@ func StartProcess(ctx context.Context, message kafka.Message) (context.Context, 
 // Process runs work for message in its consumer span. An error that work returns is recorded with its type only and
 // passed on.
 func Process(ctx context.Context, message kafka.Message, work func(ctx context.Context) error) error {
+	if switchedOff() {
+		return work(ctx)
+	}
 	ctx, span := StartProcess(ctx, message)
 	defer span.End()
 	err := work(ctx)
